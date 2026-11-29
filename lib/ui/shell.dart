@@ -62,6 +62,8 @@ class _ShellState extends State<Shell> {
       builder: (c) => AlertDialog(
             title: const Text('About'),
             content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const CompanyLogo(height: 60),
+              const SizedBox(height: 10),
               const Text(appName, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
               const Text('Stock requests, production sheets, issue, delivery and receiving - Odoo 18 Community.'),
               const SizedBox(height: 12),
@@ -102,9 +104,15 @@ class _ShellState extends State<Shell> {
             color: Brand.navy,
             child: SafeArea(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(
+                  margin: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+                  child: const Center(child: CompanyLogo(height: 54)),
+                ),
                 const Padding(
-                    padding: EdgeInsets.fromLTRB(18, 18, 16, 2),
-                    child: Text('Inventory', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600))),
+                    padding: EdgeInsets.fromLTRB(18, 0, 16, 2),
+                    child: Text('Inventory', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600))),
                 const Padding(
                     padding: EdgeInsets.fromLTRB(18, 0, 16, 14),
                     child: Text('Odoo 18 · v$appVersion', style: TextStyle(color: Color(0xFF8D94A6), fontSize: 12))),
@@ -161,10 +169,17 @@ class _ShellState extends State<Shell> {
     final inBottom = app.pageIndex < bottom.length;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: Brand.blue,
-        foregroundColor: Colors.white,
-        titleTextStyle: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-        title: Text(current.title),
+        backgroundColor: Colors.white,
+        foregroundColor: Brand.navy,
+        surfaceTintColor: Colors.white,
+        elevation: 1,
+        titleSpacing: 12,
+        titleTextStyle: const TextStyle(color: Brand.navy, fontSize: 18, fontWeight: FontWeight.w600),
+        title: Row(children: [
+          const CompanyLogo(height: 30),
+          const SizedBox(width: 10),
+          Flexible(child: Text(current.title, overflow: TextOverflow.ellipsis)),
+        ]),
         actions: [
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),

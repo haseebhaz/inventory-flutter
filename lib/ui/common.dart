@@ -466,3 +466,13 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(child: Padding(padding: padding, child: child));
 }
+
+
+/// Carawan company logo (assets/logo.png), shown on every screen.
+class CompanyLogo extends StatelessWidget {
+  final double height;
+  const CompanyLogo({this.height = 32, super.key});
+  @override
+  Widget build(BuildContext context) =>
+      Image.asset('assets/logo.png', height: height, fit: BoxFit.contain, filterQuality: FilterQuality.medium, semanticLabel: 'Carawan');
+}

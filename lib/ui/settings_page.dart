@@ -98,7 +98,7 @@ class _SettingsPageState extends State<SettingsPage> {
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Settings'),
+          title: const Row(children: [CompanyLogo(height: 30), SizedBox(width: 10), Text('Settings')]),
           bottom: const TabBar(tabs: [Tab(text: 'Odoo & workflow'), Tab(text: 'Printers')]),
           actions: [Padding(padding: const EdgeInsets.all(8), child: FilledButton(onPressed: _save, child: const Text('Save')))],
         ),

@@ -85,6 +85,8 @@ class _LoginPageState extends State<LoginPage> {
               child: Panel(
                 padding: const EdgeInsets.all(22),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const Center(child: CompanyLogo(height: 80)),
+                  const SizedBox(height: 14),
                   const Text('Inventory', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Brand.blue)),
                   const Text('Sign in to Odoo 18', style: TextStyle(color: Brand.muted)),
                   const SizedBox(height: 16),
