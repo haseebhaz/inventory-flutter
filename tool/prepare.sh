@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Creates the Windows/Android platform folders (generated, not kept in git) and applies our settings:
+# app name, Android permissions (Bluetooth printer, camera scanner, internet), minSdk, version.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+flutter create --platforms=windows,android --org com.haseeb --project-name inventory . >/dev/null
+M=android/app/src/main/AndroidManifest.xml
+if ! grep -q BLUETOOTH_CONNECT "$M"; then
+  sed -i.bak 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>\n    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <application#' "$M"
+fi
+sed -i.bak 's#android:label="inventory"#android:label="Inventory"#' "$M"
+# minSdk 23+ (secure storage, scanner)
+G=$(ls android/app/build.gradle* | head -1)
+sed -i.bak -E 's/minSdk *= *flutter\.minSdkVersion/minSdk = 23/; s/minSdkVersion flutter\.minSdkVersion/minSdkVersion 23/' "$G"
+# Windows window title / product name
+R=windows/runner/main.cpp
+[ -f "$R" ] && sed -i.bak 's/L"inventory"/L"Inventory - Stock Request"/' "$R"
+find android windows -name "*.bak" -delete
+echo "platform folders ready"

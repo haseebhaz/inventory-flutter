@@ -1,0 +1,48 @@
+name: Build Windows + Android
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Version
+        run: echo "APPVER=$(cat version.txt).${{ github.run_number }}" >> $GITHUB_ENV
+      - run: bash tool/prepare.sh
+      - run: flutter pub get
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Tests
+        run: if ls test/*_test.dart >/dev/null 2>&1; then flutter test; fi
+      - name: Build APK
+        run: flutter build apk --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC"
+      - run: mv build/app/outputs/flutter-apk/app-release.apk Inventory_v$APPVER.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: "Inventory-android-v${{ env.APPVER }}", path: "Inventory_v*.apk" }
+
+  windows:
+    runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Version
+        run: echo "APPVER=$(cat version.txt).${{ github.run_number }}" >> $GITHUB_ENV
+      - run: bash tool/prepare.sh
+      - run: flutter pub get
+      - name: Build Windows
+        run: flutter build windows --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC"
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "Inventory_Windows_v$env:APPVER.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: "Inventory-windows-v${{ env.APPVER }}", path: "Inventory_Windows_v*.zip" }
