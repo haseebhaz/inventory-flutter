@@ -67,8 +67,19 @@ jobs:
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "Inventory_Windows_v$env:APPVER.zip"
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q installer\inventory.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v4
-        with: { name: "Inventory-windows-v${{ env.APPVER }}", path: "Inventory_Windows_v*.zip" }
+        with:
+          name: "Inventory-windows-v${{ env.APPVER }}"
+          path: |
+            Inventory_Windows_v*.zip
+            Inventory_Setup_v*.exe
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish
@@ -91,6 +102,7 @@ jobs:
           printf '%s\n' "$UPDATE_SIGN_KEY" > /tmp/sign.pem
           mkdir -p out/windows out/android
           mv dist/Inventory_Windows_v$VER.zip out/windows/
+          mkdir -p out/setup && mv dist/Inventory_Setup_v$VER.exe out/setup/
           mv dist/Inventory_v$VER.apk out/android/
           for P in windows android; do
             F=$(ls out/$P | head -1)
@@ -122,6 +134,7 @@ jobs:
           H=inventory-deploy@hazkart.carawan.org
           # files first, then the manifests and page, so no PC ever sees a manifest without its file
           rsync -e "$SSH" out/windows/*.zip $H:windows/
+          rsync -e "$SSH" out/setup/*.exe $H:windows/
           rsync -e "$SSH" out/android/*.apk $H:android/
           rsync -e "$SSH" out/windows/latest.json $H:windows/
           rsync -e "$SSH" out/android/latest.json $H:android/

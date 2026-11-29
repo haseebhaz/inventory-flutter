@@ -4,6 +4,9 @@ import html, json, sys
 
 out, ver = sys.argv[1], sys.argv[2]
 w = json.load(open(f"{out}/windows/latest.json"))
+import glob, os
+setup = os.path.basename(glob.glob(f"{out}/setup/*.exe")[0])
+setup_mb = f"{os.path.getsize(f'{out}/setup/{setup}') / 1048576:.1f} MB"
 a = json.load(open(f"{out}/android/latest.json"))
 mb = lambda j: f"{j['size'] / 1048576:.1f} MB"
 notes = html.escape(w.get("notes") or "")
@@ -22,11 +25,12 @@ a.btn{{display:inline-block;background:#2d6cdf;color:#fff;text-decoration:none;p
 <div class="muted">Stock requests, issue and receiving - version {html.escape(ver)}, published {html.escape(w['date'])}</div>
 {f'<div class="card"><h2>What is new</h2><div>{notes}</div></div>' if notes else ''}
 <div class="card"><h2>Windows PC</h2>
-<p><a class="btn" href="windows/{html.escape(w['file'])}">Download for Windows ({mb(w)})</a></p>
+<p><a class="btn" href="windows/{html.escape(setup)}">Download installer for Windows ({setup_mb})</a></p>
 <ol class="muted">
-<li>Unzip into <code>C:\\Users\\&lt;you&gt;\\AppData\\Local\\Inventory</code> (type <code>%LOCALAPPDATA%</code> in the Explorer address bar, make a folder <b>Inventory</b>).</li>
-<li>Run <code>inventory.exe</code> and pin it to the taskbar. Next versions install by themselves.</li>
-</ol></div>
+<li>Open the downloaded file. If Windows shows "Windows protected your PC", click <b>More info</b> then <b>Run anyway</b>.</li>
+<li>It installs by itself (no admin password), adds a <b>Carawan Inventory</b> icon on the Desktop and opens the app. Next versions install automatically.</li>
+</ol>
+<p class="muted">Zip version (advanced): <a href="windows/{html.escape(w['file'])}">{html.escape(w['file'])}</a></p></div>
 <div class="card"><h2>Android phone / tablet</h2>
 <p><a class="btn" href="android/{html.escape(a['file'])}">Download for Android ({mb(a)})</a></p>
 <p class="muted">Open the downloaded file and tap Install (allow "Install unknown apps" for your browser once). Next versions are offered inside the app.</p></div>
