@@ -20,13 +20,14 @@ t = g.read_text()
 if "key.properties" not in t:
     block = '''    signingConfigs {
         create("release") {
-            val kp = java.util.Properties()
-            rootProject.file("key.properties").inputStream().use { kp.load(it) }
-            storeFile = file(kp.getProperty("storeFile"))
+            val kp = rootProject.file("key.properties").readLines()
+                .filter { it.contains("=") }
+                .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
+            storeFile = file(kp.getValue("storeFile"))
             storeType = "pkcs12"
-            storePassword = kp.getProperty("storePassword")
-            keyAlias = kp.getProperty("keyAlias")
-            keyPassword = kp.getProperty("keyPassword")
+            storePassword = kp.getValue("storePassword")
+            keyAlias = kp.getValue("keyAlias")
+            keyPassword = kp.getValue("keyPassword")
         }
     }
 
