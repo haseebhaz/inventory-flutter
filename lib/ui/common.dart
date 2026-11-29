@@ -1,0 +1,468 @@
+// Shared widgets: error handling, quantity pop-up, product search, print chooser, tables.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:printing/printing.dart';
+
+import '../core/services.dart';
+import '../core/util.dart';
+import '../print/printer.dart' as prn;
+import '../print/render.dart';
+import '../print/reports.dart';
+import 'theme.dart';
+
+bool isWide(BuildContext c) => MediaQuery.sizeOf(c).width >= 900;
+
+/// Runs an action with a progress indicator; shows any error in a dialog. Returns null on error.
+Future<T?> run<T>(BuildContext context, Future<T> Function() fn, {String? title}) async {
+  final nav = Navigator.of(context, rootNavigator: true);
+  var shown = false;
+  final timer = Timer(const Duration(milliseconds: 350), () {
+    shown = true;
+    showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const PopScope(canPop: false, child: Center(child: CircularProgressIndicator())));
+  });
+  try {
+    final r = await fn();
+    return r;
+  } catch (e) {
+    timer.cancel();
+    if (shown) nav.pop();
+    shown = false;
+    if (context.mounted) await message(context, title ?? 'Problem', '$e');
+    return null;
+  } finally {
+    timer.cancel();
+    if (shown) nav.pop();
+  }
+}
+
+Future<void> message(BuildContext context, String title, String text) => showDialog(
+    context: context,
+    builder: (c) => AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(child: SelectableText(text)),
+          actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+        ));
+
+Future<bool> confirm(BuildContext context, String title, String text, {String yes = 'Yes', String no = 'No'}) async =>
+    await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+              title: Text(title),
+              content: SingleChildScrollView(child: Text(text)),
+              actions: [
+                OutlinedButton(onPressed: () => Navigator.pop(c, false), child: Text(no)),
+                FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(yes)),
+              ],
+            )) ??
+    false;
+
+/// Two choices + Cancel -> 0, 1 or null
+Future<int?> choose(BuildContext context, String title, String text, String first, String second) =>
+    showDialog<int>(
+        context: context,
+        builder: (c) => AlertDialog(
+              title: Text(title),
+              content: SingleChildScrollView(child: Text(text)),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+                OutlinedButton(onPressed: () => Navigator.pop(c, 1), child: Text(second)),
+                FilledButton(onPressed: () => Navigator.pop(c, 0), child: Text(first)),
+              ],
+            ));
+
+void toast(BuildContext context, String text) =>
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 3)));
+
+// ------------------------------------------------------------------ chips / status
+Widget statusChip(String text, Color color) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
+      child: Text(text, style: const TextStyle(fontSize: 12, color: Colors.black87, fontWeight: FontWeight.w600)),
+    );
+
+Color chainColor(String state) {
+  switch (state) {
+    case stDraft:
+    case stSent:
+      return Brand.newBlue;
+    case 'Closed short':
+      return Brand.yellow;
+    case 'Delivered':
+      return Brand.green;
+    case 'Partly delivered':
+      return Brand.orange;
+    case 'Cancelled':
+      return Brand.grey;
+  }
+  return const Color(0xFFE8EEF8);
+}
+
+// ------------------------------------------------------------------ simple table
+class TCol {
+  final String label;
+  final int flex;
+  final bool right;
+  const TCol(this.label, {this.flex = 1, this.right = false});
+}
+
+/// Light table: header + rows; rows can be tapped and coloured.
+class SimpleTable extends StatelessWidget {
+  final List<TCol> cols;
+  final List<List<String>> rows;
+  final List<Color?>? colors;
+  final void Function(int)? onTap;
+  final void Function(int)? onLongPress;
+  final int? selected;
+  final bool shrink;
+  const SimpleTable(this.cols, this.rows,
+      {super.key, this.colors, this.onTap, this.onLongPress, this.selected, this.shrink = false});
+
+  Widget _cells(List<String> v, {bool head = false}) => Row(children: [
+        for (var i = 0; i < cols.length; i++)
+          Expanded(
+              flex: cols[i].flex,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                child: Text(i < v.length ? v[i] : '',
+                    textAlign: cols[i].right ? TextAlign.right : TextAlign.left,
+                    style: head
+                        ? const TextStyle(fontWeight: FontWeight.w600, color: Brand.muted, fontSize: 12.5)
+                        : const TextStyle(color: Colors.black87)),
+              )),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final list = ListView.separated(
+      shrinkWrap: shrink,
+      physics: shrink ? const NeverScrollableScrollPhysics() : null,
+      itemCount: rows.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (c, i) => Material(
+        color: i == selected ? const Color(0xFFE3EEFF) : (colors != null && i < colors!.length ? colors![i] : null) ?? Colors.white,
+        child: InkWell(
+            onTap: onTap == null ? null : () => onTap!(i),
+            onLongPress: onLongPress == null ? null : () => onLongPress!(i),
+            child: _cells(rows[i])),
+      ),
+    );
+    return Container(
+      decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(6)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(mainAxisSize: shrink ? MainAxisSize.min : MainAxisSize.max, children: [
+        Container(color: const Color(0xFFF3F5F9), child: _cells([for (final c in cols) c.label], head: true)),
+        const Divider(height: 1),
+        if (rows.isEmpty)
+          const Padding(padding: EdgeInsets.all(16), child: Text('Nothing to show', style: TextStyle(color: Brand.muted)))
+        else if (shrink)
+          list
+        else
+          Expanded(child: list),
+      ]),
+    );
+  }
+}
+
+// ------------------------------------------------------------------ quantity pop-up
+class QtyResult {
+  final double qty;
+  final bool fav;
+  QtyResult(this.qty, this.fav);
+}
+
+/// Product, code, category, UoM and qty; optional favourite tick.
+Future<QtyResult?> askQty(BuildContext context, Map<String, dynamic> p,
+    {double start = 1, int decimals = 3, bool? isFav, String title = 'Quantity', String note = ''}) {
+  final ctrl = TextEditingController(text: fmtQty(start));
+  ctrl.selection = TextSelection(baseOffset: 0, extentOffset: ctrl.text.length);
+  var fav = isFav ?? false;
+  final cat = m2oName(p['categ_id']).split('/').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+  return showDialog<QtyResult>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+          builder: (c, setS) {
+            void ok() {
+              final q = double.tryParse(ctrl.text.replaceAll(',', '.'));
+              if (q == null || q < 0) return;
+              Navigator.pop(c, QtyResult(q, fav));
+            }
+
+            return AlertDialog(
+              title: Text(title),
+              content: SizedBox(
+                width: 380,
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(str(p['name']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text([str(p['default_code']), if (cat.isNotEmpty) cat.last].where((e) => e.isNotEmpty).join(' · '),
+                      style: const TextStyle(color: Brand.muted)),
+                  const SizedBox(height: 14),
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: ctrl,
+                        autofocus: true,
+                        style: const TextStyle(fontSize: 20),
+                        keyboardType: TextInputType.numberWithOptions(decimal: decimals > 0),
+                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                        decoration: const InputDecoration(labelText: 'Quantity'),
+                        onSubmitted: (_) => ok(),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(m2oName(p['uom_id']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text(note.isNotEmpty ? note : '0 = remove from this list', style: const TextStyle(color: Brand.muted, fontSize: 12)),
+                  if (isFav != null)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: fav,
+                      onChanged: (v) => setS(() => fav = v ?? false),
+                      title: const Text('★ Favourite (fast-moving item)'),
+                    ),
+                ]),
+              ),
+              actions: [
+                OutlinedButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+                FilledButton(onPressed: ok, child: const Text('OK')),
+              ],
+            );
+          }));
+}
+
+// ------------------------------------------------------------------ product search
+/// Search shop products as you type; returns the chosen product.
+Future<Map<String, dynamic>?> pickProduct(BuildContext context, Service s, {String text = ''}) =>
+    showDialog<Map<String, dynamic>>(context: context, builder: (c) => _ProductPicker(s, text));
+
+class _ProductPicker extends StatefulWidget {
+  final Service s;
+  final String text;
+  const _ProductPicker(this.s, this.text);
+  @override
+  State<_ProductPicker> createState() => _ProductPickerState();
+}
+
+class _ProductPickerState extends State<_ProductPicker> {
+  late final ctrl = TextEditingController(text: widget.text);
+  List<Map<String, dynamic>> items = [];
+  int sel = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _filter();
+  }
+
+  Future<void> _filter() async {
+    final r = await widget.s.filterProducts(ctrl.text);
+    if (mounted) setState(() {
+      items = r;
+      sel = 0;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Find product'),
+        content: SizedBox(
+          width: 620,
+          height: 460,
+          child: Column(children: [
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(hintText: 'Start typing a name, item code or barcode', prefixIcon: Icon(Icons.search)),
+                  onChanged: (_) => _filter(),
+                  onSubmitted: (_) {
+                    if (items.isNotEmpty) Navigator.pop(context, items[sel]);
+                  },
+                ),
+              ),
+              if (Platform.isAndroid)
+                IconButton(
+                    icon: const Icon(Icons.qr_code_scanner),
+                    onPressed: () async {
+                      final code = await scanWithCamera(context);
+                      if (code != null) {
+                        ctrl.text = code;
+                        await _filter();
+                      }
+                    }),
+            ]),
+            const SizedBox(height: 8),
+            Expanded(
+              child: SimpleTable(const [TCol('Code', flex: 2), TCol('Product', flex: 6), TCol('UoM', flex: 2)],
+                  [for (final p in items) [str(p['default_code']), str(p['name']), m2oName(p['uom_id'])]],
+                  selected: sel, onTap: (i) => Navigator.pop(context, items[i])),
+            ),
+          ]),
+        ),
+        actions: [OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))],
+      );
+}
+
+// ------------------------------------------------------------------ camera scan (Android)
+Future<String?> scanWithCamera(BuildContext context) => Navigator.push<String>(
+    context,
+    MaterialPageRoute(
+        builder: (c) => Scaffold(
+              appBar: AppBar(title: const Text('Scan barcode')),
+              body: MobileScanner(onDetect: (cap) {
+                final v = cap.barcodes.isNotEmpty ? cap.barcodes.first.rawValue : null;
+                if (v != null && v.isNotEmpty && Navigator.canPop(c)) Navigator.pop(c, v);
+              }),
+            )));
+
+// ------------------------------------------------------------------ printing
+/// Print chooser: 80mm thermal / A4 / PDF / preview / share text.
+Future<void> printDialog(BuildContext context, Report Function(String fmt) build, Map<String, dynamic> pc) =>
+    showModalBottomSheet(
+        context: context,
+        showDragHandle: true,
+        builder: (c) => SafeArea(
+              child: Wrap(children: [
+                ListTile(
+                    leading: const Icon(Icons.receipt_long),
+                    title: const Text('Print 80mm thermal'),
+                    subtitle: Text(prn.isAndroid ? 'Bluetooth ${pc['bt_name'] ?? ''}' : '${pc['thermal_printer'] ?? ''}'),
+                    onTap: () async {
+                      Navigator.pop(c);
+                      await run(context, () => prn.printThermal(build('thermal'), pc), title: 'Print');
+                    }),
+                ListTile(
+                    leading: const Icon(Icons.print),
+                    title: const Text('Print A4'),
+                    subtitle: Text(prn.isWindows && '${pc['a4_printer'] ?? ''}'.isNotEmpty ? '${pc['a4_printer']}' : 'choose printer'),
+                    onTap: () async {
+                      Navigator.pop(c);
+                      await run(context, () => prn.printA4(build('a4'), pc), title: 'Print');
+                    }),
+                ListTile(
+                    leading: const Icon(Icons.picture_as_pdf),
+                    title: const Text('Save / share PDF (A4)'),
+                    onTap: () async {
+                      Navigator.pop(c);
+                      await run(context, () => prn.savePdf(build('a4'), a4: true), title: 'PDF');
+                    }),
+                ListTile(
+                    leading: const Icon(Icons.picture_as_pdf_outlined),
+                    title: const Text('Save / share PDF (80mm)'),
+                    onTap: () async {
+                      Navigator.pop(c);
+                      await run(context, () => prn.savePdf(build('thermal'), a4: false, pc: pc), title: 'PDF');
+                    }),
+                ListTile(
+                    leading: const Icon(Icons.visibility),
+                    title: const Text('Preview'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => Scaffold(
+                                  appBar: AppBar(title: const Text('Preview')),
+                                  body: PdfPreview(build: (_) => pdfA4(build('a4')), canChangePageFormat: false))));
+                    }),
+                ListTile(
+                    leading: const Icon(Icons.copy),
+                    title: const Text('Copy as text (WhatsApp…)'),
+                    onTap: () async {
+                      Navigator.pop(c);
+                      await Clipboard.setData(ClipboardData(text: plainText(build('thermal'))));
+                      if (context.mounted) toast(context, 'Copied - paste it in WhatsApp or e-mail');
+                    }),
+              ]),
+            ));
+
+/// "Done" message with direct Print 80mm / Print A4 / more options.
+Future<void> doneDialog(BuildContext context, String title, String text, Report Function(String) build,
+        Map<String, dynamic> pc) =>
+    showDialog(
+        context: context,
+        builder: (c) => AlertDialog(
+              title: Text(title),
+              content: Text(text),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+                OutlinedButton(
+                    onPressed: () {
+                      Navigator.pop(c);
+                      printDialog(context, build, pc);
+                    },
+                    child: const Text('More…')),
+                OutlinedButton(
+                    onPressed: () => run(context, () => prn.printA4(build('a4'), pc), title: 'Print'),
+                    child: const Text('🖨 A4')),
+                FilledButton(
+                    onPressed: () => run(context, () => prn.printThermal(build('thermal'), pc), title: 'Print'),
+                    child: const Text('🖨 80mm')),
+              ],
+            ));
+
+// ------------------------------------------------------------------ date + shops
+class DateField extends StatelessWidget {
+  final String label;
+  final DateTime value;
+  final ValueChanged<DateTime> onChanged;
+  final DateTime? first;
+  const DateField(this.label, this.value, this.onChanged, {super.key, this.first});
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: () async {
+          final d = await showDatePicker(
+              context: context,
+              initialDate: value,
+              firstDate: first ?? DateTime(2024),
+              lastDate: DateTime.now().add(const Duration(days: 365)));
+          if (d != null) onChanged(d);
+        },
+        child: InputDecorator(
+          decoration: InputDecoration(labelText: label, suffixIcon: const Icon(Icons.calendar_today, size: 18)),
+          child: Text(fmtDate(value)),
+        ),
+      );
+}
+
+/// Shop filter chips (outlet mode: locked to own shop).
+class ShopChips extends StatelessWidget {
+  final List<Map<String, dynamic>> outlets;
+  final Set<int> selected;
+  final ValueChanged<Set<int>> onChanged;
+  final int? locked;
+  const ShopChips(this.outlets, this.selected, this.onChanged, {super.key, this.locked});
+  @override
+  Widget build(BuildContext context) => Wrap(spacing: 6, runSpacing: 4, children: [
+        for (final o in outlets)
+          if (locked == null || o['location_id'] == locked)
+            FilterChip(
+              label: Text('${o['name']}'),
+              selected: selected.contains(o['location_id']),
+              onSelected: locked != null
+                  ? null
+                  : (v) {
+                      final s = {...selected};
+                      v ? s.add(o['location_id'] as int) : s.remove(o['location_id']);
+                      onChanged(s);
+                    },
+            ),
+      ]);
+}
+
+class Panel extends StatelessWidget {
+  final Widget child;
+  final EdgeInsets padding;
+  const Panel({super.key, required this.child, this.padding = const EdgeInsets.all(12)});
+  @override
+  Widget build(BuildContext context) => Card(child: Padding(padding: padding, child: child));
+}

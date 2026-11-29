@@ -1,0 +1,455 @@
+// Store ISSUE screen: NEW / To Do requests -> scan / type issued qty -> validate one trip
+// (keep balance for next trip or close short) -> delivery slip for the driver.
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../core/services.dart';
+import '../core/util.dart';
+import '../print/reports.dart' as rp;
+import 'app_state.dart';
+import 'common.dart';
+import 'theme.dart';
+
+class IssuePage extends StatefulWidget {
+  final AppState app;
+  const IssuePage(this.app, {super.key});
+  @override
+  State<IssuePage> createState() => _IssuePageState();
+}
+
+class _Cur {
+  final Picking? p; // null = issue without request
+  final int? outletId;
+  final String outlet;
+  _Cur(this.p, this.outletId, this.outlet);
+  bool get isNew => p?.state == 'draft';
+}
+
+class _IssuePageState extends State<IssuePage> {
+  AppState get app => widget.app;
+  Service get s => app.service!;
+  DateTime from = DateTime.now().subtract(const Duration(days: 1));
+  DateTime to = DateTime.now().add(const Duration(days: 1));
+  late Set<int> shops = {for (final o in s.outlets()) o['location_id'] as int};
+  List<Picking> reqs = [];
+  int? sel;
+  _Cur? cur;
+  List<rp.IssueRow> rows = [];
+  final scan = TextEditingController();
+  final scanFocus = FocusNode();
+  double qty = 1;
+  bool setMode = false;
+  int vRun = 1;
+  int? selRow;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => load());
+  }
+
+  Future<void> load() async {
+    final r = await run(context, () => s.requests(outletIds: shops.toList(), from: from, to: to, states: [...openStates, 'draft']), title: 'Load');
+    if (r == null || !mounted) return;
+    final list = r.where((p) => p.state != 'draft' || p.sent).toList()
+      ..sort((a, b) {
+        final x = (a.state == 'draft' ? 0 : 1).compareTo(b.state == 'draft' ? 0 : 1);
+        if (x != 0) return x;
+        final y = a.scheduledDate.compareTo(b.scheduledDate);
+        return y != 0 ? y : a.id.compareTo(b.id);
+      });
+    setState(() {
+      reqs = list;
+      sel = null;
+      cur = null;
+      rows = [];
+    });
+  }
+
+  bool get _hasTyped => rows.any((r) => r.iss > 0);
+
+  Future<void> open(int i) async {
+    if (cur?.p?.id == reqs[i].id) return;
+    if (_hasTyped && !await confirm(context, 'Switch request', 'Issued quantities for ${cur!.outlet} are not validated yet and will be cleared. Switch anyway?')) {
+      return;
+    }
+    final p = reqs[i];
+    setState(() {
+      sel = i;
+      cur = _Cur(p, p.outletId, p.outlet);
+      rows = [for (final l in p.lines) rp.IssueRow(l.product, l.code, l.barcode, l.name, l.department, l.uom, l.requested, 0, false)];
+      selRow = null;
+    });
+    scanFocus.requestFocus();
+  }
+
+  Future<bool> newUnrequested() async {
+    final outs = s.outlets();
+    if (_hasTyped && !await confirm(context, 'New issue', 'Issued quantities on screen are not validated yet and will be cleared. Continue?')) return false;
+    if (!mounted) return false;
+    final o = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (c) => SimpleDialog(title: const Text('No request selected.\nIssue without a request to shop:'), children: [
+              for (final o in outs) SimpleDialogOption(onPressed: () => Navigator.pop(c, o), child: Text(str(o['name']))),
+            ]));
+    if (o == null) return false;
+    setState(() {
+      sel = null;
+      cur = _Cur(null, o['location_id'] as int, str(o['name']));
+      rows = [];
+    });
+    return true;
+  }
+
+  // ------------------------------------------------------------ adding quantities
+  void _apply(int i, double q, {bool? set}) {
+    setState(() {
+      (set ?? setMode) ? rows[i].iss = q : rows[i].iss += q;
+      selRow = i;
+    });
+  }
+
+  Future<void> addProduct(Map<String, dynamic> p, {double? setQty, bool confirmExtra = false}) async {
+    final i = rows.indexWhere((r) => r.product['id'] == p['id']);
+    if (i >= 0) {
+      setQty == null ? _apply(i, qty) : _apply(i, setQty, set: true);
+      return;
+    }
+    if (confirmExtra && cur?.p != null &&
+        !await confirm(context, 'Not requested', '${p['name']} was not requested by ${cur!.outlet}.\nAdd it as an extra item?')) {
+      return;
+    }
+    setState(() => rows.add(rp.IssueRow(p, str(p['default_code']), str(p['barcode']), str(p['name']), s.departmentOf(p['categ_id']),
+        m2oName(p['uom_id']), 0, 0, true)));
+    setQty == null ? _apply(rows.length - 1, qty) : _apply(rows.length - 1, setQty, set: true);
+  }
+
+  Future<void> scanEntered() async {
+    final text = scan.text.trim();
+    scan.clear();
+    if (text.isEmpty || cur == null) return;
+    for (var i = 0; i < rows.length; i++) {
+      if (text == rows[i].barcode || text == rows[i].code) {
+        _apply(i, qty);
+        scanFocus.requestFocus();
+        return;
+      }
+    }
+    final hits = [for (var i = 0; i < rows.length; i++) if (rows[i].name.toLowerCase().contains(text.toLowerCase())) i];
+    if (hits.length == 1) {
+      _apply(hits.first, qty);
+      return;
+    }
+    if (hits.length > 1) {
+      setState(() => selRow = hits.first);
+      toast(context, "${hits.length} lines match '$text'. Tap the line to type its issued qty.");
+      return;
+    }
+    final p = await run(context, () => s.findProductExact(text), title: 'Scan');
+    if (p != null) {
+      await addProduct(p, confirmExtra: true);
+    } else {
+      await findProduct(text);
+    }
+    scanFocus.requestFocus();
+  }
+
+  /// Any shop product -> qty pop-up -> issue list (extra when not requested).
+  Future<void> findProduct([String text = '']) async {
+    if (cur == null && !await newUnrequested()) return;
+    if (!mounted) return;
+    final p = await pickProduct(context, s, text: text);
+    if (p == null || !mounted) return;
+    final i = rows.indexWhere((r) => r.product['id'] == p['id']);
+    final r = i >= 0 ? rows[i] : null;
+    final dec = await s.uomDecimals(m2oId(p['uom_id']));
+    if (!mounted) return;
+    final res = await askQty(context, p,
+        start: r == null ? 1 : (r.iss > 0 ? r.iss : r.req),
+        decimals: dec,
+        title: 'Issue quantity',
+        note: r != null && r.req > 0 ? 'Requested: ${fmtQty(r.req)}' : 'Not requested by ${cur!.outlet} - added as an extra item');
+    if (res != null) await addProduct(p, setQty: res.qty);
+  }
+
+  Future<void> tapRow(int i) async {
+    setState(() => selRow = i);
+    final r = rows[i];
+    final dec = await s.uomDecimals(m2oId(r.product['uom_id']));
+    if (!mounted) return;
+    final res = await askQty(context, r.product, start: r.iss > 0 ? r.iss : r.req, decimals: dec, title: 'Issued quantity',
+        note: r.req > 0 ? 'To deliver: ${fmtQty(r.req)}' : 'Extra item (not requested)');
+    if (res != null) _apply(i, res.qty, set: true);
+  }
+
+  // ------------------------------------------------------------ actions
+  Future<void> markSelectedTodo() async {
+    final p = cur?.p;
+    if (p == null || p.state != 'draft') {
+      toast(context, 'Select a NEW request in the list.');
+      return;
+    }
+    final n = await run(context, () => s.markTodo([p.id]), title: 'Mark as To Do');
+    if (n != null && mounted) toast(context, '$n request marked To Do - the shop can no longer edit it');
+    await load();
+  }
+
+  Future<void> markAllTodo() async {
+    final news = reqs.where((p) => p.state == 'draft').toList();
+    if (news.isEmpty) {
+      toast(context, 'No NEW requests (tap Load requests to refresh).');
+      return;
+    }
+    if (!await confirm(context, 'Mark as To Do',
+        'Accept all ${news.length} NEW request(s)?\n${news.map((p) => '  ${p.outlet} - ${p.name}').join('\n')}\n\nThe shops can no longer edit them after this.')) {
+      return;
+    }
+    await run(context, () => s.markTodo(news.map((p) => p.id).toList()), title: 'Mark as To Do');
+    await load();
+  }
+
+  Future<void> closeBalance() async {
+    final p = cur?.p;
+    if (p == null || p.state == 'draft') return;
+    final what = p.tripNo > 1 ? 'the remaining balance' : 'this whole request (nothing delivered yet)';
+    if (!await confirm(context, 'Close balance', 'No more deliveries for ${p.outlet} / ${p.rootName}?\n\nThis cancels $what; it will show as SHORT in the shortage report.')) {
+      return;
+    }
+    await run(context, () => s.closeBalance(p.id), title: 'Close balance');
+    await load();
+  }
+
+  void printSheet() {
+    final c = cur;
+    if (c == null) return;
+    final company = str(app.cfg['company_name']);
+    printDialog(
+        context,
+        (fmt) => rp.issueSheet(c.outlet, c.p?.rootName ?? 'no request', c.p?.tripNo ?? 1, c.p?.scheduledDate ?? nowUtc(), c.p?.late ?? false,
+            rows, company, run: vRun),
+        app.cfg.print);
+  }
+
+  Future<void> validate() async {
+    final c = cur;
+    if (c == null) return;
+    final short = rows.where((r) => r.iss < r.req).toList();
+    final totIss = rows.fold(0.0, (a, r) => a + r.iss), totReq = rows.fold(0.0, (a, r) => a + r.req);
+    final msg = 'Load on VEHICLE RUN $vRun for ${c.outlet}?\n\n${c.p == null ? 'Issue WITHOUT REQUEST: ${rows.where((r) => r.iss > 0).length} items, qty ${fmtQty(totIss)}.' : 'Issued qty ${fmtQty(totIss)} of ${fmtQty(totReq)} to deliver.'}';
+    var keep = true;
+    if (short.isNotEmpty) {
+      final ans = await choose(context, 'Short items', '$msg\n\n${short.length} line(s) are short. What about the balance?',
+          'Keep balance for next trip', 'Close request short');
+      if (ans == null) return;
+      keep = ans == 0;
+    } else if (!await confirm(context, 'Validate issue', msg, yes: 'Validate')) {
+      return;
+    }
+    final issued = {for (final r in rows) if (!r.extra) r.product['id'] as int: r.iss};
+    final extra = [for (final r in rows) if (r.extra && r.iss > 0) (r.product, r.iss)];
+    Picking? done;
+    int? balance;
+    final ok = await run(context, () async {
+      var pid = c.p?.id;
+      var iss = issued;
+      var ext = extra;
+      if (pid == null) {
+        if (ext.isEmpty) throw AppError('Add at least one product with an issued quantity.');
+        pid = await s.createRequest(c.outletId!, nowUtc(), noRequestNote, ext, submit: true, allowPending: true);
+        await s.markTodo([pid]); // store's own issue: accepted at once
+        iss = {for (final (p, q) in ext) p['id'] as int: q};
+        ext = [];
+      } else if (c.isNew) {
+        await s.markTodo([pid]); // NEW request: accept it first
+      }
+      final (rid, bo) = await s.issue(pid, iss, extra: ext, keepBalance: keep, run: vRun);
+      balance = bo;
+      done = await s.request(pid);
+      if (rid != null) done!.receiptName = str((await s.c.read('stock.picking', [rid], ['name'])).first['name']);
+      done!.run = vRun;
+      return true;
+    }, title: 'Validate issue');
+    if (ok == null || done == null || !mounted) return;
+    final p = done!;
+    final n = p.lines.where((l) => l.issued > 0).length;
+    final company = str(app.cfg['company_name']);
+    setState(() => rows = []);
+    await doneDialog(
+        context,
+        'Issued',
+        '${p.name} issued to ${p.outlet}\ntrip ${p.tripNo} · vehicle run $vRun · $n items${balance != null ? '\nBalance kept for the next trip.' : ''}\n\n'
+            'Print the delivery slip for the driver?\n(All shops of a run together: Reports → Driver dispatch note.)',
+        (fmt) => rp.dispatch([rp.Src.p(p)], fmtDt(p.dateDone, time: false), company, run: vRun),
+        app.cfg.print);
+    await load();
+  }
+
+  // ------------------------------------------------------------ UI
+  Color? _rowColor(rp.IssueRow r) {
+    if (r.iss == 0) return Brand.grey;
+    if (r.iss == r.req) return Brand.green;
+    return r.iss < r.req ? Brand.yellow : Brand.orange;
+  }
+
+  Widget _filters() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SizedBox(width: 160, child: DateField('From', from, (d) => setState(() => from = d))),
+          SizedBox(width: 160, child: DateField('To', to, (d) => setState(() => to = d))),
+          FilledButton(onPressed: load, child: const Text('Load requests')),
+          OutlinedButton(onPressed: markSelectedTodo, child: const Text('Mark as To Do')),
+          OutlinedButton(onPressed: markAllTodo, child: const Text('Mark all NEW as To Do')),
+        ]),
+        const SizedBox(height: 6),
+        ShopChips(s.outlets(), shops, (v) => setState(() => shops = v)),
+      ]);
+
+  Widget _list() => ListView.separated(
+        itemCount: reqs.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 4),
+        itemBuilder: (c, i) {
+          final p = reqs[i];
+          final isNew = p.state == 'draft';
+          return Card(
+            color: i == sel ? const Color(0xFFE3EEFF) : (p.late ? Brand.orange : isNew ? Brand.newBlue : Colors.white),
+            child: ListTile(
+              dense: true,
+              title: Text('${p.outlet}  ·  ${p.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text('Required ${fmtDt(p.scheduledDate, time: false)}  ·  ${p.tripNo == 1 ? '1st' : 'balance - trip ${p.tripNo}'}'
+                  '  ·  ${p.lines.length} lines${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
+              trailing: Wrap(spacing: 4, children: [
+                if (p.late) statusChip('LATE', Brand.orange),
+                statusChip(isNew ? 'NEW ${fmtDt(p.sentAt)}' : 'To Do', isNew ? Brand.newBlue : const Color(0xFFE8EEF8)),
+              ]),
+              onTap: () => open(i),
+            ),
+          );
+        },
+      );
+
+  Widget _detail() {
+    final c = cur;
+    final head = c == null
+        ? '${reqs.length} open requests${reqs.any((p) => p.state == 'draft') ? ' - ${reqs.where((p) => p.state == 'draft').length} NEW (shops can still edit them until you Mark as To Do)' : ''}'
+        : c.p == null
+            ? '${c.outlet}  -  ISSUE WITHOUT REQUEST'
+            : '${c.outlet}  -  request ${c.p!.rootName}  -  trip ${c.p!.tripNo}  (required ${fmtDt(c.p!.scheduledDate, time: false)})'
+                '${c.p!.late ? '   LATE' : ''}${c.isNew ? '   NEW - not To Do yet' : ''}';
+    final runs = (app.cfg['vehicle_runs'] as num?)?.toInt() ?? 3;
+    final done = rows.where((r) => r.iss > 0).length;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(head, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 6),
+      Row(children: [
+        Expanded(
+          child: TextField(
+            controller: scan,
+            focusNode: scanFocus,
+            decoration: const InputDecoration(hintText: 'Scan barcode, or type item code / part of a name + Enter', prefixIcon: Icon(Icons.qr_code)),
+            onSubmitted: (_) => scanEntered(),
+          ),
+        ),
+        if (Platform.isAndroid)
+          IconButton(
+              icon: const Icon(Icons.qr_code_scanner),
+              onPressed: () async {
+                final code = await scanWithCamera(context);
+                if (code != null) {
+                  scan.text = code;
+                  await scanEntered();
+                }
+              }),
+        const SizedBox(width: 6),
+        SizedBox(
+            width: 80,
+            child: TextField(
+                decoration: const InputDecoration(labelText: 'Qty'),
+                controller: TextEditingController(text: fmtQty(qty)),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (v) => qty = double.tryParse(v) ?? 1)),
+      ]),
+      const SizedBox(height: 6),
+      Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        SegmentedButton<bool>(
+          segments: const [ButtonSegment(value: false, label: Text('add qty')), ButtonSegment(value: true, label: Text('set qty'))],
+          selected: {setMode},
+          onSelectionChanged: (v) => setState(() => setMode = v.first),
+        ),
+        DropdownButton<int>(
+          value: vRun,
+          items: [for (var i = 1; i <= runs; i++) DropdownMenuItem(value: i, child: Text('Vehicle run $i'))],
+          onChanged: (v) => setState(() => vRun = v ?? 1),
+        ),
+        OutlinedButton.icon(onPressed: () => findProduct(), icon: const Icon(Icons.add), label: const Text('Find / add product')),
+      ]),
+      const SizedBox(height: 6),
+      Expanded(
+        child: SimpleTable(const [
+          TCol('Code', flex: 2), TCol('Product', flex: 6), TCol('Dept', flex: 2), TCol('UoM', flex: 2),
+          TCol('To deliver', flex: 2, right: true), TCol('Issued', flex: 2, right: true),
+        ], [
+          for (final r in rows) [r.code, r.name + (r.extra ? '  (extra)' : ''), r.dept, r.uom, fmtQty(r.req), fmtQty(r.iss)]
+        ], colors: [for (final r in rows) _rowColor(r)], selected: selRow, onTap: tapRow),
+      ),
+      const SizedBox(height: 4),
+      Text('Lines issued $done/${rows.length}  ·  to deliver ${fmtQty(rows.fold(0.0, (a, r) => a + r.req))}  ·  issued ${fmtQty(rows.fold(0.0, (a, r) => a + r.iss))}'
+          '   (green = full, yellow = short, orange = more)', style: const TextStyle(color: Brand.muted, fontSize: 12)),
+      const SizedBox(height: 6),
+      Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.end, children: [
+        OutlinedButton(
+            onPressed: () => setState(() {
+                  for (final r in rows) {
+                    if (!r.extra) r.iss = r.req;
+                  }
+                }),
+            child: const Text('Issued = To deliver (all)')),
+        OutlinedButton(
+            onPressed: () => setState(() {
+                  for (final r in rows) {
+                    r.iss = 0;
+                  }
+                }),
+            child: const Text('Clear issued')),
+        OutlinedButton(onPressed: printSheet, child: const Text('Print issue sheet')),
+        OutlinedButton(onPressed: closeBalance, child: const Text('Close balance')),
+        FilledButton(onPressed: cur == null ? null : validate, child: const Text('Validate issue')),
+      ]),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (isWide(context)) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _filters(),
+        const SizedBox(height: 8),
+        SizedBox(height: 210, child: _list()),
+        const SizedBox(height: 8),
+        Expanded(child: Panel(child: _detail())),
+      ]);
+    }
+    if (cur == null) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ExpansionTile(title: const Text('Filters'), initiallyExpanded: false, children: [_filters()]),
+        Expanded(child: _list()),
+        FilledButton.icon(onPressed: () => findProduct(), icon: const Icon(Icons.add), label: const Text('Issue without request')),
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+              onPressed: () async {
+                if (_hasTyped && !await confirm(context, 'Back', 'Issued quantities are not validated yet and will be cleared.')) return;
+                setState(() {
+                  cur = null;
+                  sel = null;
+                  rows = [];
+                });
+              },
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('Requests'))),
+      Expanded(child: _detail()),
+    ]);
+  }
+}

@@ -1,0 +1,143 @@
+// Reports: production, requests total / shop-wise / matrix, issue, driver dispatch per run, shortage.
+import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
+
+import '../core/services.dart';
+import '../core/util.dart';
+import '../print/render.dart';
+import '../print/reports.dart' as rp;
+import 'app_state.dart';
+import 'common.dart';
+import 'theme.dart';
+
+class ReportsPage extends StatefulWidget {
+  final AppState app;
+  const ReportsPage(this.app, {super.key});
+  @override
+  State<ReportsPage> createState() => _ReportsPageState();
+}
+
+class _ReportsPageState extends State<ReportsPage> {
+  AppState get app => widget.app;
+  Service get s => app.service!;
+  String kind = 'req_shop';
+  DateTime from = DateTime.now(), to = DateTime.now();
+  late Set<int> shops = app.isStore ? {for (final o in s.outlets()) o['location_id'] as int} : {app.myOutlet!};
+  int? vRun;
+  bool onlyShort = true;
+  final driver = TextEditingController(), vehicle = TextEditingController();
+  List<rp.Src> data = [];
+  List<Chain> chains = [];
+  rp.Report? shown;
+
+  String get hint => switch (kind) {
+        'dispatch' => 'Dates = issue date. One slip / page per shop for the chosen vehicle run.',
+        'production' => 'Dates = required date. Only what is still to deliver (To Do requests and balances).',
+        'shortage' => 'Dates = required date. Requested vs delivered (all trips) vs received by the shop.',
+        _ => 'Dates = required date. One line per request; delivered = all trips together.',
+      };
+
+  Future<void> _load() async {
+    final outs = shops.toList();
+    switch (kind) {
+      case 'dispatch':
+        data = (await s.dispatchData(from, to, outletIds: outs, run: vRun)).map(rp.Src.p).toList();
+      case 'production':
+        data = (await s.requests(outletIds: outs, from: from, to: to, states: openStates)).map(rp.Src.p).toList();
+      case 'shortage':
+        chains = await s.shortageData(from, to, outletIds: outs);
+      default:
+        data = (await s.chains(outletIds: outs, from: from, to: to, includeCancelled: false))
+            .where((c) => c.state != stDraft)
+            .map(rp.Src.c)
+            .toList();
+    }
+  }
+
+  rp.Report _build(String fmt) {
+    final company = str(app.cfg['company_name']);
+    final per = rp.period(from, to);
+    if (kind == 'dispatch') return rp.dispatch(data, per, company, driver: driver.text, vehicle: vehicle.text, run: vRun);
+    if (kind == 'shortage') return rp.shortage(chains, per, company, onlyIssues: onlyShort);
+    return rp.build(kind, data, fmt, from: from, to: to, company: company);
+  }
+
+  Future<void> show() async {
+    final ok = await run(context, () async {
+      await _load();
+      return true;
+    }, title: 'Report');
+    if (ok != null && mounted) setState(() => shown = _build('a4'));
+  }
+
+  Future<void> printIt() async {
+    final ok = await run(context, () async {
+      await _load();
+      return true;
+    }, title: 'Report');
+    if (ok != null && mounted) printDialog(context, _build, app.cfg.print);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final runs = (app.cfg['vehicle_runs'] as num?)?.toInt() ?? 3;
+    final kinds = app.isStore ? rp.reportTypes : {
+      for (final e in rp.reportTypes.entries)
+        if (['req_shop', 'iss_shop', 'shortage'].contains(e.key)) e.key: e.value
+    };
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        SizedBox(
+          width: 420,
+          child: DropdownButtonFormField<String>(
+            initialValue: kinds.containsKey(kind) ? kind : kinds.keys.first,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Report'),
+            items: [for (final e in kinds.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
+            onChanged: (v) => setState(() {
+              kind = v ?? kind;
+              shown = null;
+            }),
+          ),
+        ),
+        SizedBox(width: 160, child: DateField('From', from, (d) => setState(() => from = d))),
+        SizedBox(width: 160, child: DateField('To', to, (d) => setState(() => to = d))),
+        if (kind == 'dispatch') ...[
+          SizedBox(
+            width: 150,
+            child: DropdownButtonFormField<int?>(
+              initialValue: vRun,
+              decoration: const InputDecoration(labelText: 'Vehicle run'),
+              items: [const DropdownMenuItem<int?>(value: null, child: Text('All runs')), for (var i = 1; i <= runs; i++) DropdownMenuItem<int?>(value: i, child: Text('Run $i'))],
+              onChanged: (v) => setState(() => vRun = v),
+            ),
+          ),
+          SizedBox(width: 160, child: TextField(controller: driver, decoration: const InputDecoration(labelText: 'Driver'))),
+          SizedBox(width: 160, child: TextField(controller: vehicle, decoration: const InputDecoration(labelText: 'Vehicle'))),
+        ],
+        if (kind == 'shortage')
+          FilterChip(label: const Text('Only lines with shortage / pending'), selected: onlyShort, onSelected: (v) => setState(() => onlyShort = v)),
+        FilledButton(onPressed: show, child: const Text('Show')),
+        OutlinedButton.icon(onPressed: printIt, icon: const Icon(Icons.print), label: const Text('Print…')),
+      ]),
+      const SizedBox(height: 6),
+      if (app.isStore) ShopChips(s.outlets(), shops, (v) => setState(() => shops = v)),
+      Text(hint, style: const TextStyle(color: Brand.muted)),
+      const SizedBox(height: 6),
+      Expanded(
+        child: shown == null
+            ? const Center(child: Text('Choose a report and press Show', style: TextStyle(color: Brand.muted)))
+            : PdfPreview(
+                key: ValueKey(shown!.printedAt + kind),
+                build: (_) => pdfA4(shown!),
+                canChangePageFormat: false,
+                canChangeOrientation: false,
+                canDebug: false,
+                allowSharing: true,
+                allowPrinting: true,
+                pdfFileName: '${shown!.title}.pdf',
+              ),
+      ),
+    ]);
+  }
+}

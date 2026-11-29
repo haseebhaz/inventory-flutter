@@ -1,0 +1,272 @@
+// Settings: Odoo workflow (mode, locations, outlets, product filter, cut-off) and printers.
+import 'package:flutter/material.dart';
+
+import '../core/util.dart';
+import '../print/printer.dart' as prn;
+import '../print/reports.dart';
+import 'app_state.dart';
+import 'common.dart';
+import 'theme.dart';
+
+class SettingsPage extends StatefulWidget {
+  final AppState app;
+  const SettingsPage(this.app, {super.key});
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late final Map<String, dynamic> c = Map<String, dynamic>.from(widget.app.cfg.data);
+  late final Map<String, dynamic> pc = Map<String, dynamic>.from(widget.app.cfg.print);
+  List<Map<String, dynamic>> locs = [], ptypes = [];
+  List<String> printers = [];
+  List<(String, String)> bt = [];
+  late final Map<int, String> chosen = {for (final o in widget.app.cfg.outlets) o['location_id'] as int: str(o['name'])};
+  late final company = TextEditingController(text: str(c['company_name']));
+  late final flabel = TextEditingController(text: str(c['product_filter_label']));
+  late final ffield = TextEditingController(text: str(c['product_filter_field']));
+  late final cutoff = TextEditingController(text: str(c['cutoff_time']));
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    final s = widget.app.service!;
+    await run(context, () async {
+      locs = await s.listLocations();
+      ptypes = await s.listPickingTypes();
+      printers = await prn.windowsPrinters();
+      if (prn.isAndroid) bt = await prn.bluetoothPrinters();
+    });
+    if (mounted) setState(() => loading = false);
+  }
+
+  String _friendly(Map<String, dynamic> l) {
+    final full = str(l['complete_name']);
+    if (l['warehouse_id'] is List && full.endsWith('/Stock')) return m2oName(l['warehouse_id']);
+    return full;
+  }
+
+  DropdownButtonFormField<T> _dd<T>(String label, T? value, List<(T, String)> items, ValueChanged<T?> on) =>
+      DropdownButtonFormField<T>(
+        key: ValueKey('$label|$value'),
+        initialValue: items.any((e) => e.$1 == value) ? value : null,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: label),
+        items: [for (final (v, t) in items) DropdownMenuItem(value: v, child: Text(t, overflow: TextOverflow.ellipsis))],
+        onChanged: on,
+      );
+
+  List<(int, String)> _locItems(List<String> usages) =>
+      [for (final l in locs) if (usages.contains(l['usage'])) (l['id'] as int, str(l['complete_name']))];
+
+  Future<void> _save() async {
+    c['company_name'] = company.text.trim();
+    c['product_filter_label'] = flabel.text.trim();
+    c['product_filter_field'] = ffield.text.trim();
+    c['cutoff_time'] = RegExp(r'^\d{1,2}:\d\d$').hasMatch(cutoff.text.trim()) ? cutoff.text.trim() : '21:00';
+    c['outlets'] = [for (final e in chosen.entries) {'location_id': e.key, 'name': e.value}];
+    c['print'] = pc;
+    final missing = <String>[];
+    if (c['picking_type_id'] == null) missing.add('operation type');
+    if (c['store_location_id'] == null) missing.add('store location');
+    if (c['transit_location_id'] == null) missing.add('transit location');
+    if (chosen.isEmpty) missing.add('at least one outlet');
+    if (c['mode'] == 'outlet' && !chosen.containsKey(c['outlet_location_id'])) missing.add("'This shop' must be one of the ticked outlets");
+    if (c['store_location_id'] != null && c['store_location_id'] == c['transit_location_id']) missing.add('transit must differ from the store');
+    final names = chosen.values.toList();
+    if (names.toSet().length != names.length) missing.add('each outlet needs its own name');
+    if (missing.isNotEmpty) {
+      await message(context, 'Settings', 'Please set: ${missing.join(', ')}');
+      return;
+    }
+    widget.app.cfg.data
+      ..clear()
+      ..addAll(c);
+    await widget.app.cfg.save();
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blocked = {c['store_location_id'], c['transit_location_id']};
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Settings'),
+          bottom: const TabBar(tabs: [Tab(text: 'Odoo & workflow'), Tab(text: 'Printers')]),
+          actions: [Padding(padding: const EdgeInsets.all(8), child: FilledButton(onPressed: _save, child: const Text('Save')))],
+        ),
+        body: loading
+            ? const Center(child: CircularProgressIndicator())
+            : TabBarView(children: [
+                ListView(padding: const EdgeInsets.all(16), children: [
+                  _dd<String>('This device is', str(c['mode']), const [('store', 'Central store (all screens)'), ('outlet', 'Outlet / shop (request + receive)')],
+                      (v) => setState(() => c['mode'] = v)),
+                  const SizedBox(height: 12),
+                  _dd<int>('Operation type (internal)', c['picking_type_id'] as int?,
+                      [for (final p in ptypes) (p['id'] as int, str(p['display_name']))], (v) {
+                    setState(() {
+                      c['picking_type_id'] = v;
+                      final p = ptypes.firstWhere((e) => e['id'] == v);
+                      c['store_location_id'] ??= m2oId(p['default_location_src_id']);
+                    });
+                  }),
+                  const SizedBox(height: 12),
+                  _dd<int>('Central store location', c['store_location_id'] as int?, _locItems(['internal']),
+                      (v) => setState(() => c['store_location_id'] = v)),
+                  const SizedBox(height: 12),
+                  _dd<int>('Transit location (vehicle)', c['transit_location_id'] as int?, _locItems(['transit']),
+                      (v) => setState(() => c['transit_location_id'] = v)),
+                  if (_locItems(['transit']).isEmpty)
+                    const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text("No Transit-type location in Odoo. Create one: Inventory > Configuration > Locations > New, "
+                            "e.g. 'Vehicle Transit', Location Type = Transit Location.", style: TextStyle(color: Brand.red))),
+                  const SizedBox(height: 16),
+                  const Text('Outlets - tick each shop. Tap the name to rename how it prints.',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  const Text('Use the same names as on the other PCs / phones (the name is part of the request).',
+                      style: TextStyle(color: Brand.muted, fontSize: 12)),
+                  for (final l in locs)
+                    if (l['usage'] == 'internal')
+                      CheckboxListTile(
+                        dense: true,
+                        enabled: !blocked.contains(l['id']),
+                        value: chosen.containsKey(l['id']) && !blocked.contains(l['id']),
+                        onChanged: (v) => setState(() => v == true ? chosen[l['id'] as int] = _friendly(l) : chosen.remove(l['id'])),
+                        title: InkWell(
+                          onTap: !chosen.containsKey(l['id'])
+                              ? null
+                              : () async {
+                                  final t = TextEditingController(text: chosen[l['id']]);
+                                  final n = await showDialog<String>(
+                                      context: context,
+                                      builder: (d) => AlertDialog(
+                                            title: const Text('Name on prints'),
+                                            content: TextField(controller: t, autofocus: true),
+                                            actions: [FilledButton(onPressed: () => Navigator.pop(d, t.text.trim()), child: const Text('OK'))],
+                                          ));
+                                  if (n != null && n.isNotEmpty) setState(() => chosen[l['id'] as int] = n);
+                                },
+                          child: Text(chosen[l['id']] ?? _friendly(l)),
+                        ),
+                        subtitle: Text(str(l['complete_name']) +
+                            (l['id'] == c['store_location_id'] ? '   (central store)' : l['id'] == c['transit_location_id'] ? '   (transit)' : '')),
+                      ),
+                  const SizedBox(height: 12),
+                  _dd<int>("This shop (outlet mode)", c['outlet_location_id'] as int?,
+                      [for (final e in chosen.entries) (e.key, e.value)], (v) => setState(() => c['outlet_location_id'] = v)),
+                  const SizedBox(height: 12),
+                  _dd<String>('Department from category', str(c['department_level']), const [
+                    ('top', 'Top-level category (Bakery / Cakes → Bakery)'),
+                    ('last', 'Last level (→ Cakes)'),
+                    ('full', 'Full path (→ Bakery / Cakes)'),
+                  ], (v) => setState(() => c['department_level'] = v)),
+                  const SizedBox(height: 12),
+                  TextField(controller: flabel, decoration: const InputDecoration(labelText: 'Only products with tick (label)')),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(
+                        child: TextField(
+                            controller: ffield,
+                            decoration: const InputDecoration(labelText: 'Field technical name', hintText: 'auto-detect from label'))),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                        onPressed: () async {
+                          final s = widget.app.service!;
+                          final old = (s.cfg['product_filter_label'], s.cfg['product_filter_field']);
+                          s.cfg['product_filter_label'] = flabel.text.trim();
+                          s.cfg['product_filter_field'] = '';
+                          s.resetFilterField();
+                          final name = await run(context, () => s.productFilterField(), title: 'Detect field');
+                          s.cfg['product_filter_label'] = old.$1;
+                          s.cfg['product_filter_field'] = old.$2;
+                          s.resetFilterField();
+                          if (name != null) {
+                            ffield.text = name;
+                            if (context.mounted) toast(context, 'Field found: ${name.isEmpty ? '(no filter)' : name}');
+                          }
+                        },
+                        child: const Text('Detect')),
+                  ]),
+                  const SizedBox(height: 12),
+                  TextField(controller: company, decoration: const InputDecoration(labelText: 'Company name on prints')),
+                  const SizedBox(height: 12),
+                  TextField(controller: cutoff, decoration: const InputDecoration(labelText: 'Request cut-off time (HH:MM)')),
+                  const SizedBox(height: 12),
+                  _dd<int>('Vehicle runs per day', (c['vehicle_runs'] as num?)?.toInt() ?? 3, [for (var i = 1; i <= 9; i++) (i, '$i')],
+                      (v) => setState(() => c['vehicle_runs'] = v)),
+                  const SizedBox(height: 12),
+                  Text('Text size: ${(((c['text_scale'] as num?) ?? 1) * 100).round()}%'),
+                  Slider(
+                      value: ((c['text_scale'] as num?) ?? 1).toDouble(),
+                      min: 0.8,
+                      max: 1.6,
+                      divisions: 8,
+                      onChanged: (v) => setState(() => c['text_scale'] = v)),
+                ]),
+                ListView(padding: const EdgeInsets.all(16), children: [
+                  if (prn.isWindows) ...[
+                    _dd<String>('A4 printer', str(pc['a4_printer']), [('', '(ask each time)'), for (final p in printers) (p, p)],
+                        (v) => setState(() => pc['a4_printer'] = v ?? '')),
+                    const SizedBox(height: 12),
+                    _dd<String>('80mm thermal method', str(pc['thermal_method']) == 'bluetooth' ? 'windows' : str(pc['thermal_method']), const [
+                      ('windows', 'Windows printer driver (graphics)'),
+                      ('raw', 'ESC/POS RAW to Windows printer (USB, or Bluetooth on a COM port)'),
+                    ], (v) => setState(() => pc['thermal_method'] = v)),
+                    const SizedBox(height: 12),
+                    _dd<String>('Thermal printer', str(pc['thermal_printer']), [('', ''), for (final p in printers) (p, p)],
+                        (v) => setState(() => pc['thermal_printer'] = v ?? '')),
+                    const Padding(
+                        padding: EdgeInsets.only(top: 6),
+                        child: Text('Bluetooth printer on Windows: pair it, then add it in Windows as a printer on its outgoing COM port '
+                            '(driver "Generic / Text Only") and choose RAW.', style: TextStyle(color: Brand.muted, fontSize: 12))),
+                  ],
+                  if (prn.isAndroid) ...[
+                    _dd<String>('Bluetooth thermal printer', str(pc['bt_address']), [for (final (n, a) in bt) (a, '$n  ($a)')], (v) {
+                      setState(() {
+                        pc['bt_address'] = v ?? '';
+                        pc['bt_name'] = bt.firstWhere((e) => e.$2 == v, orElse: () => ('', '')).$1;
+                        pc['thermal_method'] = 'bluetooth';
+                      });
+                    }),
+                    const Padding(
+                        padding: EdgeInsets.only(top: 6),
+                        child: Text('Pair the printer in Android Bluetooth settings first.', style: TextStyle(color: Brand.muted, fontSize: 12))),
+                  ],
+                  const SizedBox(height: 12),
+                  _dd<String>('ESC/POS mode', str(pc['escpos_mode']), const [
+                    ('text', 'Text (fast, English only)'),
+                    ('image', 'Image (prints Arabic, slower over Bluetooth)'),
+                  ], (v) => setState(() => pc['escpos_mode'] = v)),
+                  const SizedBox(height: 12),
+                  _dd<int>('Paper', (pc['paper_mm'] as num?)?.toInt() ?? 80, const [(80, '80mm (48 chars / 576 dots)'), (58, '58mm (32 chars / 384 dots)')],
+                      (v) => setState(() {
+                            pc['paper_mm'] = v;
+                            pc['chars_per_line'] = v == 58 ? 32 : 48;
+                            pc['print_width_dots'] = v == 58 ? 384 : 576;
+                          })),
+                  SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: pc['cut_paper'] != false,
+                      onChanged: (v) => setState(() => pc['cut_paper'] = v),
+                      title: const Text('Auto-cut after each shop / department')),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                      icon: const Icon(Icons.print),
+                      onPressed: () => run(context,
+                          () => prn.printThermal(printerTest(company.text, (pc['chars_per_line'] as num?)?.toInt() ?? 48), pc),
+                          title: 'Test print'),
+                      label: const Text('Test thermal print')),
+                ]),
+              ]),
+      ),
+    );
+  }
+}
