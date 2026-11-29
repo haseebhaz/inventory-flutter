@@ -41,7 +41,7 @@ List<pw.Widget> _header(Report r, {required bool a4}) => [
     ];
 
 List<pw.Widget> _section(Section s, {required bool a4}) {
-  final idx = [for (var i = 0; i < s.columns.length; i++) if (a4 || !s.columns[i].a4Only) i];
+  final idx = [for (var i = 0; i < s.columns.length; i++) if (!s.columns[i].hidden && (a4 || !s.columns[i].a4Only)) i];
   final fs = a4 ? 8.5 : 8.0;
   final widths = <int, pw.TableColumnWidth>{
     for (var j = 0; j < idx.length; j++)
@@ -221,7 +221,7 @@ Uint8List escposText(Report r, {int chars = 48, bool cut = true}) {
     }
     if (secs.isEmpty) out.addAll(_enc('No data for the selected filter.\n'));
     for (final s in secs) {
-      final idx = [for (var i = 0; i < s.columns.length; i++) if (!s.columns[i].a4Only) i];
+      final idx = [for (var i = 0; i < s.columns.length; i++) if (!s.columns[i].hidden && !s.columns[i].a4Only) i];
       out.add(10);
       if (s.heading.isNotEmpty) out..addAll(_boldOn)..addAll(_dblH)..addAll(_enc(s.heading))..add(10)..addAll(_normal)..addAll(_boldOff);
       for (final (k, v) in s.meta) {
@@ -313,7 +313,7 @@ String plainText(Report r, {int chars = 42}) {
       b.writeln('$k: $v');
     }
     for (final s in secs) {
-      final idx = [for (var i = 0; i < s.columns.length; i++) if (!s.columns[i].a4Only) i];
+      final idx = [for (var i = 0; i < s.columns.length; i++) if (!s.columns[i].hidden && !s.columns[i].a4Only) i];
       b.writeln();
       if (s.heading.isNotEmpty) b.writeln('*${s.heading}*');
       for (final (k, v) in s.meta) {

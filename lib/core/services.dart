@@ -255,11 +255,13 @@ class Service {
       final code = str(p['default_code']).toLowerCase();
       final bc = str(p['barcode']).toLowerCase();
       int rank;
-      if (name.startsWith(t) || code.startsWith(t) || (t.length >= 3 && bc.startsWith(t))) {
+      if (code == t || bc == t) {
+        rank = -1;
+      } else if (name.startsWith(t) || code.startsWith(t) || (t.length >= 3 && bc.startsWith(t))) {
         rank = 0;
       } else if (name.split(RegExp(r'[\s\-/(),.]+')).any((w) => w.startsWith(t))) {
         rank = 1;
-      } else if (name.contains(t) || code.contains(t)) {
+      } else if (name.contains(t) || code.contains(t) || (t.length >= 4 && bc.contains(t))) {
         rank = 2;
       } else {
         continue;

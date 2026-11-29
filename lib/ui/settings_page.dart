@@ -98,9 +98,21 @@ class _SettingsPageState extends State<SettingsPage> {
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Row(children: [CompanyLogo(height: 30), SizedBox(width: 10), Text('Settings')]),
-          bottom: const TabBar(tabs: [Tab(text: 'Odoo & workflow'), Tab(text: 'Printers')]),
-          actions: [Padding(padding: const EdgeInsets.all(8), child: FilledButton(onPressed: _save, child: const Text('Save')))],
+          title: const Row(children: [CompanyLogo(height: 26), SizedBox(width: 8), Flexible(child: Text('Settings', overflow: TextOverflow.ellipsis))]),
+          bottom: TabBar(labelPadding: const EdgeInsets.symmetric(horizontal: 4), tabs: [fitTab('Odoo & workflow'), fitTab('Printers')]),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Center(
+                child: FilledButton.icon(
+                  onPressed: _save,
+                  icon: const Icon(Icons.save_outlined, size: 18),
+                  label: const Text('Save', maxLines: 1),
+                  style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12), minimumSize: const Size(0, 36), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                ),
+              ),
+            ),
+          ],
         ),
         body: loading
             ? const Center(child: CircularProgressIndicator())

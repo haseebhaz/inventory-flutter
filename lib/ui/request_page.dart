@@ -370,8 +370,8 @@ class _RequestPageState extends State<RequestPage> {
                             style: const TextStyle(color: Brand.red, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
                       Expanded(
-                          child: SimpleTable(const [TCol('Code', flex: 2), TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Qty', flex: 2, right: true)],
-                              [for (final (p, q) in ls) [str(p['default_code']), str(p['name']), m2oName(p['uom_id']), fmtQty(q)]])),
+                          child: SimpleTable(const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Qty', flex: 2, right: true)],
+                              [for (final (p, q) in ls) [str(p['name']), m2oName(p['uom_id']), fmtQty(q)]])),
                       const SizedBox(height: 6),
                       Text('${ls.length} items · total qty ${fmtQty(ls.fold<double>(0.0, (a, e) => a + e.$2))}',
                           style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -445,7 +445,7 @@ class _RequestPageState extends State<RequestPage> {
         return ListTile(
           dense: true,
           title: Text('${showStar && favIds.contains(p['id']) ? '★ ' : ''}${p['name']}'),
-          subtitle: Text([str(p['default_code']), m2oName(p['uom_id']), if (info?[p['id']] != null) info![p['id']]!].where((e) => e.isNotEmpty).join('  ·  ')),
+          subtitle: Text([m2oName(p['uom_id']), if (info?[p['id']] != null) info![p['id']]!].where((e) => e.isNotEmpty).join('  ·  ')),
           trailing: q != null ? Text(fmtQty(q), style: const TextStyle(fontWeight: FontWeight.bold, color: Brand.blueDark, fontSize: 16)) : null,
           onTap: () => productTapped(p),
         );
@@ -544,7 +544,7 @@ class _RequestPageState extends State<RequestPage> {
                   dense: true,
                   contentPadding: const EdgeInsets.only(left: 40, right: 12),
                   title: Text('${favIds.contains(p['id']) ? '★ ' : ''}${p['name']}'),
-                  subtitle: Text([str(p['default_code']), m2oName(p['uom_id'])].where((e) => e.isNotEmpty).join('  ·  ')),
+                  subtitle: Text([m2oName(p['uom_id'])].where((e) => e.isNotEmpty).join('  ·  ')),
                   trailing: inReq[p['id']] != null
                       ? Text(fmtQty(inReq[p['id']]), style: const TextStyle(fontWeight: FontWeight.bold, color: Brand.blueDark, fontSize: 16))
                       : null,
@@ -678,9 +678,8 @@ class _RequestPageState extends State<RequestPage> {
         child: Panel(
           padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
           child: Column(children: [
-            const TabBar(tabs: [Tab(text: 'Scan / Search'), Tab(text: 'Categories'), Tab(text: '★ Favourites')]),
-            const SizedBox(height: 8),
-            Expanded(child: TabBarView(children: [_searchTab(), _catTab(), _favTab()])),
+            TabBar(labelPadding: const EdgeInsets.symmetric(horizontal: 4), tabs: [fitTab('Search'), fitTab('Categories'), fitTab('★ Favourites')]),
+            Expanded(child: TabBarView(children: [for (final w in [_searchTab(), _catTab(), _favTab()]) Padding(padding: const EdgeInsets.only(top: 12), child: w)])),
           ]),
         ),
       );
@@ -725,8 +724,8 @@ class _RequestPageState extends State<RequestPage> {
               return KeyEventResult.ignored;
             },
             child: SimpleTable(
-              const [TCol('Code', flex: 2), TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Qty', flex: 2, right: true)],
-              [for (final l in lines) [str(l.product['default_code']), str(l.product['name']), m2oName(l.product['uom_id']), fmtQty(l.qty)]],
+              const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Qty', flex: 2, right: true)],
+              [for (final l in lines) [str(l.product['name']), m2oName(l.product['uom_id']), fmtQty(l.qty)]],
               colors: [for (final l in lines) l.qty == 0 ? Brand.grey : null],
               selected: selLine,
               onTap: (i) {
@@ -766,7 +765,7 @@ class _RequestPageState extends State<RequestPage> {
     return DefaultTabController(
       length: 2,
       child: Column(children: [
-        TabBar(tabs: [const Tab(text: 'Add items'), Tab(text: 'Request (${lines.length})')]),
+        TabBar(labelPadding: const EdgeInsets.symmetric(horizontal: 4), tabs: [fitTab('Add items'), fitTab('Request (${lines.length})')]),
         const SizedBox(height: 6),
         Expanded(child: TabBarView(children: [_productsPanel(), _requestPanel()])),
       ]),

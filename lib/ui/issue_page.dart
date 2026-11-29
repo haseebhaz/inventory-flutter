@@ -385,10 +385,10 @@ class _IssuePageState extends State<IssuePage> {
       const SizedBox(height: 6),
       Expanded(
         child: SimpleTable(const [
-          TCol('Code', flex: 2), TCol('Product', flex: 6), TCol('Dept', flex: 2), TCol('UoM', flex: 2),
+          TCol('Product', flex: 6), TCol('Dept', flex: 2), TCol('UoM', flex: 2),
           TCol('To deliver', flex: 2, right: true), TCol('Issued', flex: 2, right: true),
         ], [
-          for (final r in rows) [r.code, r.name + (r.extra ? '  (extra)' : ''), r.dept, r.uom, fmtQty(r.req), fmtQty(r.iss)]
+          for (final r in rows) [r.name + (r.extra ? '  (extra)' : ''), r.dept, r.uom, fmtQty(r.req), fmtQty(r.iss)]
         ], colors: [for (final r in rows) _rowColor(r)], selected: selRow, onTap: tapRow),
       ),
       const SizedBox(height: 4),

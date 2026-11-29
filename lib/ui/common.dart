@@ -201,7 +201,7 @@ Future<QtyResult?> askQty(BuildContext context, Map<String, dynamic> p,
                 child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(str(p['name']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
-                  Text([str(p['default_code']), if (cat.isNotEmpty) cat.last].where((e) => e.isNotEmpty).join(' · '),
+                  Text([if (cat.isNotEmpty) cat.last].where((e) => e.isNotEmpty).join(' · '),
                       style: const TextStyle(color: Brand.muted)),
                   const SizedBox(height: 14),
                   Row(children: [
@@ -302,8 +302,8 @@ class _ProductPickerState extends State<_ProductPicker> {
             ]),
             const SizedBox(height: 8),
             Expanded(
-              child: SimpleTable(const [TCol('Code', flex: 2), TCol('Product', flex: 6), TCol('UoM', flex: 2)],
-                  [for (final p in items) [str(p['default_code']), str(p['name']), m2oName(p['uom_id'])]],
+              child: SimpleTable(const [TCol('Product', flex: 6), TCol('UoM', flex: 2)],
+                  [for (final p in items) [str(p['name']), m2oName(p['uom_id'])]],
                   selected: sel, onTap: (i) => Navigator.pop(context, items[i])),
             ),
           ]),
@@ -476,3 +476,7 @@ class CompanyLogo extends StatelessWidget {
   Widget build(BuildContext context) =>
       Image.asset('assets/logo.png', height: height, fit: BoxFit.contain, filterQuality: FilterQuality.medium, semanticLabel: 'Carawan');
 }
+
+
+/// Tab label that shrinks instead of being cut off (phones, large system font).
+Widget fitTab(String text) => Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1)));

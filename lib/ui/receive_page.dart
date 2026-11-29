@@ -84,8 +84,8 @@ class _ReceivePageState extends State<ReceivePage> {
       Text('${p.name} from store (${p.ref}) - ${rcvStateLabel[p.state]}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
       const SizedBox(height: 6),
       Expanded(
-          child: SimpleTable(const [TCol('Code', flex: 2), TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Issued qty', flex: 2, right: true)],
-              [for (final l in p.lines) [l.code, l.name, l.uom, fmtQty(l.requested)]])),
+          child: SimpleTable(const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Issued qty', flex: 2, right: true)],
+              [for (final l in p.lines) [l.name, l.uom, fmtQty(l.requested)]])),
       const SizedBox(height: 6),
       Row(children: [
         OutlinedButton.icon(

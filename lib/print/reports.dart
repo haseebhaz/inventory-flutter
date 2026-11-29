@@ -11,6 +11,8 @@ class Col {
   final int width; // fixed chars on thermal (0 = flexible product column)
   final bool a4Only;
   const Col(this.label, {this.right = false, this.width = 0, this.a4Only = false});
+  /// product codes are not printed (kept in data for sorting/scan only)
+  bool get hidden => label == 'Code';
 }
 
 class RRow {
@@ -99,13 +101,12 @@ List<_Tot> _productTotals(List<Src> ps, {bool byIssued = false}) {
     ..sort((a, b) {
       final x = a.line.department.compareTo(b.line.department);
       if (x != 0) return x;
-      final y = a.line.code.compareTo(b.line.code);
-      return y != 0 ? y : a.line.name.compareTo(b.line.name);
+      return a.line.name.compareTo(b.line.name);
     });
   return v;
 }
 
-String _item(Line l) => l.code.isNotEmpty ? '[${l.code}] ${l.name}' : l.name;
+String _item(Line l) => l.name;
 String _q(double v) => fmtQty(v);
 double _sum(Iterable<double> it) => it.fold(0.0, (a, b) => a + b);
 
