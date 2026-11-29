@@ -17,4 +17,6 @@ sed -i.bak -E 's/minSdk *= *flutter\.minSdkVersion/minSdk = 23/; s/minSdkVersion
 R=windows/runner/main.cpp
 [ -f "$R" ] && sed -i.bak 's/L"inventory"/L"Inventory - Stock Request"/' "$R"
 find android windows -name "*.bak" -delete
+# app icon (Carawan logo) for Android + Windows
+flutter pub get >/dev/null && dart run flutter_launcher_icons
 echo "platform folders ready"
