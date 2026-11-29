@@ -373,7 +373,7 @@ class _RequestPageState extends State<RequestPage> {
                           child: SimpleTable(const [TCol('Code', flex: 2), TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Qty', flex: 2, right: true)],
                               [for (final (p, q) in ls) [str(p['default_code']), str(p['name']), m2oName(p['uom_id']), fmtQty(q)]])),
                       const SizedBox(height: 6),
-                      Text('${ls.length} items · total qty ${fmtQty(ls.fold(0.0, (a, e) => a + e.$2))}',
+                      Text('${ls.length} items · total qty ${fmtQty(ls.fold<double>(0.0, (a, e) => a + e.$2))}',
                           style: const TextStyle(fontWeight: FontWeight.w600)),
                     ]),
                   ),
@@ -433,7 +433,7 @@ class _RequestPageState extends State<RequestPage> {
   // ------------------------------------------------------------ UI parts
   Map<int, double> get _inReq => {for (final l in lines) l.product['id'] as int: l.qty};
 
-  Widget _productList(List<P> items, {Map<int, String>? info, Map<int, P>? favOf, bool showStar = true}) {
+  Widget _productList(List<P> items, {Map<int, String>? info, bool showStar = true}) {
     final inReq = _inReq;
     final favIds = favs.map((f) => f['product_id']).toSet();
     return ListView.separated(
@@ -738,7 +738,7 @@ class _RequestPageState extends State<RequestPage> {
           ),
         ),
         const SizedBox(height: 4),
-        Text('$n items with qty  ·  total qty ${fmtQty(lines.fold(0.0, (a, l) => a + l.qty))}'
+        Text('$n items with qty  ·  total qty ${fmtQty(lines.fold<double>(0.0, (a, l) => a + l.qty))}'
             '${n < lines.length ? '   (lines with 0 qty are skipped)' : ''}', style: const TextStyle(color: Brand.muted)),
         const SizedBox(height: 6),
         Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.end, children: [

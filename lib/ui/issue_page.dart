@@ -235,7 +235,7 @@ class _IssuePageState extends State<IssuePage> {
     final c = cur;
     if (c == null) return;
     final short = rows.where((r) => r.iss < r.req).toList();
-    final totIss = rows.fold(0.0, (a, r) => a + r.iss), totReq = rows.fold(0.0, (a, r) => a + r.req);
+    final totIss = rows.fold<double>(0.0, (a, r) => a + r.iss), totReq = rows.fold<double>(0.0, (a, r) => a + r.req);
     final msg = 'Load on VEHICLE RUN $vRun for ${c.outlet}?\n\n${c.p == null ? 'Issue WITHOUT REQUEST: ${rows.where((r) => r.iss > 0).length} items, qty ${fmtQty(totIss)}.' : 'Issued qty ${fmtQty(totIss)} of ${fmtQty(totReq)} to deliver.'}';
     var keep = true;
     if (short.isNotEmpty) {
@@ -392,7 +392,7 @@ class _IssuePageState extends State<IssuePage> {
         ], colors: [for (final r in rows) _rowColor(r)], selected: selRow, onTap: tapRow),
       ),
       const SizedBox(height: 4),
-      Text('Lines issued $done/${rows.length}  ·  to deliver ${fmtQty(rows.fold(0.0, (a, r) => a + r.req))}  ·  issued ${fmtQty(rows.fold(0.0, (a, r) => a + r.iss))}'
+      Text('Lines issued $done/${rows.length}  ·  to deliver ${fmtQty(rows.fold<double>(0.0, (a, r) => a + r.req))}  ·  issued ${fmtQty(rows.fold<double>(0.0, (a, r) => a + r.iss))}'
           '   (green = full, yellow = short, orange = more)', style: const TextStyle(color: Brand.muted, fontSize: 12)),
       const SizedBox(height: 6),
       Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.end, children: [

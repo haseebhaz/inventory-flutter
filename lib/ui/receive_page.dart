@@ -51,9 +51,11 @@ class _ReceivePageState extends State<ReceivePage> {
         'If something is missing, do NOT accept: call the store first.', yes: 'Accept')) {
       return;
     }
-    final ok = await run(context, () => s.acceptReceipt(p.id), title: 'Accept');
-    if (ok == null && !mounted) return;
-    if (mounted) toast(context, '${p.name} received into ${p.outlet}.');
+    final ok = await run(context, () async {
+      await s.acceptReceipt(p.id);
+      return true;
+    }, title: 'Accept');
+    if (ok == true && mounted) toast(context, '${p.name} received into ${p.outlet}.');
     await load();
   }
 

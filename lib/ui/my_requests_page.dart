@@ -117,8 +117,8 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
         separatorBuilder: (_, __) => const SizedBox(height: 6),
         itemBuilder: (c, i) {
           final ch = items[i];
-          final short = ch.lines.fold(0.0, (a, l) => a + l.short);
-          final deliv = ch.lines.fold(0.0, (a, l) => a + l.issued);
+          final short = ch.lines.fold<double>(0.0, (a, l) => a + l.short);
+          final deliv = ch.lines.fold<double>(0.0, (a, l) => a + l.issued);
           return Card(
             color: i == sel ? const Color(0xFFE3EEFF) : Colors.white,
             child: InkWell(

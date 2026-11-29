@@ -130,7 +130,7 @@ class _ProductionPageState extends State<ProductionPage> {
                         DataCell(Text(e.$1.code.isNotEmpty ? '[${e.$1.code}] ${e.$1.name}' : e.$1.name)),
                         DataCell(Text(e.$1.uom)),
                         for (final sid in shopIds) DataCell(Text((e.$2[sid] ?? 0) > 0 ? fmtQty(e.$2[sid]) : '-')),
-                        DataCell(Text(fmtQty(e.$2.values.fold(0.0, (a, b) => a + b)), style: const TextStyle(fontWeight: FontWeight.bold))),
+                        DataCell(Text(fmtQty(e.$2.values.fold<double>(0.0, (a, b) => a + b)), style: const TextStyle(fontWeight: FontWeight.bold))),
                       ]),
                   ],
                 ],
