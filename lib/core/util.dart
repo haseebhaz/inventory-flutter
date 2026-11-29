@@ -1,0 +1,56 @@
+// Small helpers shared by the whole app: Odoo values, dates, quantities.
+import 'package:intl/intl.dart';
+
+/// Odoo many2one value [id, "name"] or false -> id
+int? m2oId(dynamic v) => (v is List && v.isNotEmpty) ? (v[0] as num).toInt() : null;
+
+/// Odoo many2one value -> display name
+String m2oName(dynamic v) => (v is List && v.length > 1) ? '${v[1]}' : '';
+
+/// Odoo char/text field: false -> ''
+String str(dynamic v) => (v == null || v == false) ? '' : '$v';
+
+double numOf(dynamic v) => (v is num) ? v.toDouble() : 0.0;
+
+/// Odoo UTC string 'YYYY-MM-DD HH:MM:SS' -> local DateTime
+DateTime? utcToLocal(dynamic s) {
+  final t = str(s);
+  if (t.isEmpty) return null;
+  return DateTime.tryParse('${t.replaceFirst(' ', 'T')}Z')?.toLocal();
+}
+
+String _two(int v) => v.toString().padLeft(2, '0');
+
+/// local DateTime -> Odoo UTC string
+String toOdoo(DateTime local) {
+  final u = local.toUtc();
+  return '${u.year}-${_two(u.month)}-${_two(u.day)} ${_two(u.hour)}:${_two(u.minute)}:${_two(u.second)}';
+}
+
+String nowUtc() => toOdoo(DateTime.now());
+
+/// start / end of a local day as Odoo UTC string
+String dayStartUtc(DateTime d) => toOdoo(DateTime(d.year, d.month, d.day));
+String dayEndUtc(DateTime d) => toOdoo(DateTime(d.year, d.month, d.day, 23, 59, 59));
+
+String fmtDt(dynamic s, {bool time = true}) {
+  final d = utcToLocal(s);
+  if (d == null) return '';
+  return DateFormat(time ? 'dd-MM-yyyy HH:mm' : 'dd-MM-yyyy').format(d);
+}
+
+String fmtDate(DateTime d) => DateFormat('dd-MM-yyyy').format(d);
+
+/// 10 -> "10", 2.5 -> "2.5", 0.125 -> "0.125"
+String fmtQty(num? q) {
+  final v = ((q ?? 0) * 1000).round() / 1000;
+  if (v == v.roundToDouble()) return v.toInt().toString();
+  var s = v.toStringAsFixed(3);
+  while (s.endsWith('0')) {
+    s = s.substring(0, s.length - 1);
+  }
+  if (s.endsWith('.')) s = s.substring(0, s.length - 1);
+  return s;
+}
+
+DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);

@@ -1,0 +1,843 @@
+// Business logic on top of native Odoo 18 internal transfers (stock.picking / stock.move).
+// Same records and markers as the Python Windows app, so both apps work on the same data.
+//
+// 1. REQUEST  (outlet): transfer Store -> Transit, origin "SR/<outlet_loc_id>/<outlet name>".
+//                       Draft = saved; "|SENT@<utc>" at the end = sent, still editable.
+// 2. MARK TO DO (store): Odoo action_confirm - shop can't edit any more.
+// 3. ISSUE    (store): one TRIP = the open transfer validated with the loaded qty. Short -> Odoo
+//                       backorder (balance for the next trip) or cancelled (closed short).
+// 4. RECEIPT  (auto):  per trip, Transit -> Outlet, origin "SRR/<outlet>/<issue ref>/R<run>".
+// 5. RECEIVE  (outlet): validated when the shop accepts.
+// A request "chain" = the original transfer + its backorders = one outlet request.
+import 'odoo_client.dart';
+import 'config.dart';
+import 'util.dart';
+
+const reqPrefix = 'SR/';
+const rcvPrefix = 'SRR/';
+const openStates = ['confirmed', 'waiting', 'assigned'];
+const noRequestNote = 'Issued by store without request';
+const stDraft = 'Draft';
+const stSent = 'Sent - waiting store';
+const stToDo = 'To Do (accepted by store)';
+
+const stateLabel = {
+  'draft': 'Draft', 'confirmed': 'To Do', 'waiting': 'To Do', 'assigned': 'To Do',
+  'done': 'Issued', 'cancel': 'Cancelled',
+};
+const rcvStateLabel = {
+  'draft': 'Draft', 'confirmed': 'Pending', 'waiting': 'Pending', 'assigned': 'Pending',
+  'done': 'Received', 'cancel': 'Cancelled',
+};
+
+const productFields = ['id', 'display_name', 'name', 'default_code', 'barcode', 'uom_id', 'categ_id', 'tracking', 'type'];
+const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_done', 'create_date', 'note',
+  'location_id', 'location_dest_id', 'create_uid', 'move_ids', 'backorder_id'];
+
+class AppError implements Exception {
+  final String message;
+  AppError(this.message);
+  @override
+  String toString() => message;
+}
+
+class PendingRequestExists extends AppError {
+  final Map<String, dynamic> pending;
+  PendingRequestExists(this.pending)
+      : super('This shop already has a pending request ${pending['name']}. Only one request can be '
+            'pending until the store marks it To Do.');
+}
+
+typedef Rec = Map<String, dynamic>;
+
+final _sentRe = RegExp(r'\|SENT@(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$');
+
+/// ('SR/12/Shop A', '2026-11-29 16:05:00') or (origin, null)
+(String, String?) splitSent(dynamic origin) {
+  final o = str(origin);
+  final m = _sentRe.firstMatch(o);
+  return m == null ? (o, null) : (o.substring(0, m.start), m.group(1));
+}
+
+/// 'SR/12/Shop A' -> (12, 'Shop A', null); 'SRR/12/WH/INT/00005/R2' -> (12, 'WH/INT/00005', 2)
+(int?, String, int?) parseOrigin(dynamic origin) {
+  final o = splitSent(origin).$1;
+  final m = RegExp(r'^SRR?/(\d+)/(.*)$').firstMatch(o);
+  if (m == null) return (null, '', null);
+  var ref = m.group(2)!;
+  int? run;
+  if (o.startsWith(rcvPrefix)) {
+    final r = RegExp(r'^(.*)/R(\d+)$').firstMatch(ref);
+    if (r != null) {
+      ref = r.group(1)!;
+      run = int.parse(r.group(2)!);
+    }
+  }
+  return (int.parse(m.group(1)!), ref, run);
+}
+
+(int, int) _cutoff(Config cfg) {
+  final p = str(cfg['cutoff_time']).isEmpty ? '21:00' : str(cfg['cutoff_time']);
+  final parts = p.split(':');
+  return (int.tryParse(parts[0]) ?? 21, int.tryParse(parts.length > 1 ? parts[1] : '0') ?? 0);
+}
+
+/// Earliest required date: tomorrow before the cut-off, the day after tomorrow after it.
+(DateTime, bool) cutoffInfo(Config cfg, [DateTime? now]) {
+  now ??= DateTime.now();
+  final (hh, mm) = _cutoff(cfg);
+  final after = now.hour > hh || (now.hour == hh && now.minute >= mm);
+  return (dateOnly(now).add(Duration(days: after ? 2 : 1)), after);
+}
+
+/// Sent / created after the cut-off of the evening before the required date.
+bool isLate(Config cfg, dynamic sentUtc, dynamic requiredUtc) {
+  final c = utcToLocal(sentUtc), r = utcToLocal(requiredUtc);
+  if (c == null || r == null) return false;
+  final (hh, mm) = _cutoff(cfg);
+  final d = dateOnly(r).subtract(const Duration(days: 1));
+  return c.isAfter(DateTime(d.year, d.month, d.day, hh, mm));
+}
+
+/// One product inside a transfer / request.
+class Line {
+  final int productId;
+  final Rec product;
+  final String code, barcode, name, uom, department;
+  double requested = 0, issued = 0, allDemand = 0, pending = 0, short = 0, over = 0;
+  double received = 0, inTransit = 0;
+  final List<Rec> moves = [];
+  final List<(String, double)> trips = [];
+  Line(this.productId, this.product, this.code, this.barcode, this.name, this.uom, this.department);
+
+  Line copyEmpty() => Line(productId, product, code, barcode, name, uom, department);
+}
+
+/// One stock.picking with its lines (request, balance, or receipt).
+class Picking {
+  final Rec raw;
+  int? outletId;
+  String outlet = '', ref = '';
+  int? run;
+  List<Line> lines = [];
+  int tripNo = 1;
+  String rootName = '';
+  bool late = false, sent = false;
+  String? sentAt;
+  String receiptName = '';
+  Picking(this.raw);
+  int get id => raw['id'] as int;
+  String get name => str(raw['name']);
+  String get state => str(raw['state']);
+  String get scheduledDate => str(raw['scheduled_date']);
+  String get dateDone => str(raw['date_done']);
+  String get note => str(raw['note']).replaceAll(RegExp(r'<[^>]*>'), ' ').trim();
+  String get origin => str(raw['origin']);
+}
+
+/// One outlet request = original transfer + backorders.
+class Chain {
+  final Picking root;
+  final List<Picking> members, deliveries;
+  final Picking? open;
+  final String state;
+  final List<Line> lines;
+  final bool late;
+  final int? outletId;
+  final String outlet;
+  Chain(this.root, this.members, this.deliveries, this.open, this.state, this.lines, this.late, this.outletId,
+      this.outlet);
+  int get id => root.id;
+  String get name => root.name;
+  String get scheduledDate => root.scheduledDate;
+  String get note => root.note;
+  String? get sentAt => splitSent(root.origin).$2;
+  String? get dateDone => deliveries.isEmpty ? null : deliveries.last.dateDone;
+}
+
+class Service {
+  final OdooClient c;
+  final Config cfg;
+  final Map<int, String> _categCache = {};
+  String? _filterField;
+  List<Rec>? _all;
+  DateTime _allAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Map<int, int>? _uomDec;
+
+  Service(this.c, this.cfg);
+
+  // ------------------------------------------------------------ settings
+  List<Map<String, dynamic>> outlets() => cfg.outlets;
+
+  String outletName(int? locId) {
+    for (final o in outlets()) {
+      if (o['location_id'] == locId) return str(o['name']);
+    }
+    return 'Location $locId';
+  }
+
+  void checkSetup() {
+    if (cfg['picking_type_id'] == null || cfg['store_location_id'] == null || cfg['transit_location_id'] == null) {
+      throw AppError('Settings incomplete: choose Operation type, Store location and Transit location in Settings.');
+    }
+    if (outlets().isEmpty) throw AppError('No outlets configured. Add outlets in Settings.');
+  }
+
+  Future<List<Rec>> listLocations() => c.searchRead(
+      'stock.location', [['usage', 'in', ['internal', 'transit']]], ['id', 'complete_name', 'usage', 'warehouse_id'],
+      order: 'complete_name');
+
+  Future<List<Rec>> listPickingTypes() => c.searchRead('stock.picking.type', [['code', '=', 'internal']],
+      ['id', 'display_name', 'warehouse_id', 'default_location_src_id', 'default_location_dest_id']);
+
+  // ------------------------------------------------------- product filter
+  /// Technical name of the 'Shop Product' boolean (auto-detected by its label).
+  Future<String> productFilterField() async {
+    if (_filterField != null) return _filterField!;
+    var name = str(cfg['product_filter_field']).trim();
+    final label = str(cfg['product_filter_label']).trim();
+    if (name.isEmpty && label.isNotEmpty) {
+      final fields = Map<String, dynamic>.from(
+          await c.execute('product.product', 'fields_get', [], {'attributes': ['string', 'type']}) as Map);
+      final hits = fields.entries
+          .where((e) => e.value['type'] == 'boolean' && str(e.value['string']).trim().toLowerCase() == label.toLowerCase())
+          .map((e) => e.key)
+          .toList();
+      if (hits.length > 1) {
+        throw AppError("More than one field is labelled '$label': ${hits.join(', ')}. Set the technical name in Settings.");
+      }
+      if (hits.isEmpty) {
+        throw AppError("No product field labelled '$label' was found. Check the label in Settings, "
+            'or clear it to allow all products.');
+      }
+      name = hits.first;
+    }
+    _filterField = name;
+    return name;
+  }
+
+  void resetFilterField() => _filterField = null;
+
+  Future<List> _productDomain() async {
+    final dom = <List>[['type', '=', 'consu']];
+    final f = await productFilterField();
+    if (f.isNotEmpty) dom.add([f, '=', true]);
+    return dom;
+  }
+
+  Future<Rec?> findProductExact(String code) async {
+    code = code.trim();
+    if (code.isEmpty) return null;
+    final base = await _productDomain();
+    for (final field in ['barcode', 'default_code']) {
+      final res = await c.searchRead('product.product', [...base, [field, '=', code]], productFields, limit: 2);
+      if (res.isNotEmpty) return res.first;
+    }
+    return null;
+  }
+
+  Future<List<Rec>> allProducts({bool force = false}) async {
+    if (force || _all == null || DateTime.now().difference(_allAt).inSeconds > 600) {
+      _all = await c.searchRead('product.product', await _productDomain(), productFields, order: 'name');
+      _allAt = DateTime.now();
+    }
+    return _all!;
+  }
+
+  /// Instant local search: name starts with text, then a word starts with it, then contains.
+  Future<List<Rec>> filterProducts(String text, {int limit = 300}) async {
+    final prods = await allProducts();
+    final t = text.trim().toLowerCase();
+    if (t.isEmpty) return prods.take(limit).toList();
+    final ranked = <(int, String, Rec)>[];
+    for (final p in prods) {
+      final name = str(p['name']).toLowerCase();
+      final code = str(p['default_code']).toLowerCase();
+      final bc = str(p['barcode']).toLowerCase();
+      int rank;
+      if (name.startsWith(t) || code.startsWith(t) || (t.length >= 3 && bc.startsWith(t))) {
+        rank = 0;
+      } else if (name.split(RegExp(r'[\s\-/(),.]+')).any((w) => w.startsWith(t))) {
+        rank = 1;
+      } else if (name.contains(t) || code.contains(t)) {
+        rank = 2;
+      } else {
+        continue;
+      }
+      ranked.add((rank, name, p));
+    }
+    ranked.sort((a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2));
+    return ranked.take(limit).map((e) => e.$3).toList();
+  }
+
+  Future<Map<int, Rec>> productsByIds(Iterable<int> ids) async {
+    if (ids.isEmpty) return {};
+    final res = await c.searchRead('product.product', [...await _productDomain(), ['id', 'in', ids.toList()]], productFields);
+    return {for (final p in res) p['id'] as int: p};
+  }
+
+  Future<int> uomDecimals(int? uomId) async {
+    if (_uomDec == null) {
+      _uomDec = {};
+      try {
+        for (final u in await c.searchRead('uom.uom', [], ['id', 'rounding'])) {
+          var r = numOf(u['rounding']);
+          if (r <= 0) r = 0.001;
+          var d = 0;
+          while (r < 0.999 && d < 4) {
+            r *= 10;
+            d++;
+          }
+          _uomDec![u['id'] as int] = d;
+        }
+      } catch (_) {}
+    }
+    return _uomDec![uomId] ?? 3;
+  }
+
+  // ----------------------------------------------------------- department
+  String departmentOf(dynamic categ) {
+    if (categ is! List) return 'No department';
+    final full = _categCache[m2oId(categ)] ?? m2oName(categ);
+    var parts = full.split('/').map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+    if (parts.length > 1 && parts.first.toLowerCase() == 'all') parts = parts.sublist(1);
+    if (parts.isEmpty) return 'No department';
+    switch (cfg['department_level']) {
+      case 'last':
+        return parts.last;
+      case 'full':
+        return parts.join(' / ');
+      default:
+        return parts.first;
+    }
+  }
+
+  Future<void> _loadCategories(Iterable<int> ids) async {
+    final need = ids.where((i) => !_categCache.containsKey(i)).toList();
+    if (need.isEmpty) return;
+    for (final r in await c.read('product.category', need, ['complete_name'])) {
+      _categCache[r['id'] as int] = str(r['complete_name']);
+    }
+  }
+
+  // -------------------------------------------------------------- REQUEST
+  Rec _moveVals(Rec product, double qty, int src, int dest) => {
+        'name': str(product['display_name']).isNotEmpty ? product['display_name'] : product['name'],
+        'product_id': product['id'],
+        'product_uom_qty': qty,
+        'product_uom': m2oId(product['uom_id']),
+        'location_id': src,
+        'location_dest_id': dest,
+      };
+
+  void _checkLines(List<(Rec, double)> lines) {
+    if (lines.isEmpty) throw AppError('Add at least one product.');
+    for (final (p, q) in lines) {
+      if (q <= 0) throw AppError('Quantity must be more than 0 for ${p['name']}.');
+      final t = p['tracking'];
+      if (t != null && t != false && t != 'none') {
+        throw AppError('${p['name']} is lot/serial tracked; the app supports only untracked shop products.');
+      }
+    }
+  }
+
+  List _reqDomain() {
+    checkSetup();
+    return [
+      ['picking_type_id', '=', cfg['picking_type_id']],
+      ['origin', '=like', '$reqPrefix%'],
+      ['location_dest_id', '=', cfg['transit_location_id']],
+    ];
+  }
+
+  /// The shop's request that is still Draft / Sent (not To Do yet), or null.
+  Future<Rec?> pendingRequest(int outletId) async {
+    final res = await c.searchRead('stock.picking', [
+      ..._reqDomain(),
+      ['backorder_id', '=', false],
+      ['state', '=', 'draft'],
+      ['origin', '=like', '$reqPrefix$outletId/%'],
+    ], ['id', 'name', 'origin', 'scheduled_date'], order: 'id desc', limit: 1);
+    return res.isEmpty ? null : res.first;
+  }
+
+  /// Refused while the shop has another pending request (unless allowPending: store's own issue).
+  Future<int> createRequest(int outletId, String scheduledUtc, String note, List<(Rec, double)> lines,
+      {required bool submit, bool allowPending = false}) async {
+    checkSetup();
+    _checkLines(lines);
+    if (!allowPending) {
+      final pend = await pendingRequest(outletId);
+      if (pend != null) throw PendingRequestExists(pend);
+    }
+    final src = cfg['store_location_id'] as int, dest = cfg['transit_location_id'] as int;
+    return c.create('stock.picking', {
+      'picking_type_id': cfg['picking_type_id'],
+      'location_id': src,
+      'location_dest_id': dest,
+      'origin': '$reqPrefix$outletId/${outletName(outletId)}${submit ? '|SENT@${nowUtc()}' : ''}',
+      'scheduled_date': scheduledUtc,
+      'note': note.isEmpty ? false : note,
+      'move_ids': [for (final (p, q) in lines) [0, 0, _moveVals(p, q, src, dest)]],
+    });
+  }
+
+  Future<void> updateDraftRequest(int pickingId, String scheduledUtc, String note, List<(Rec, double)> lines,
+      {required bool submit}) async {
+    _checkLines(lines);
+    final pk = (await c.read('stock.picking', [pickingId], ['state', 'move_ids', 'origin'])).first;
+    if (pk['state'] != 'draft') {
+      throw AppError("The store has already accepted this request (Mark as To Do), so it can't be changed any "
+          'more. Call the store, or send a new request for extra items.');
+    }
+    final src = cfg['store_location_id'] as int, dest = cfg['transit_location_id'] as int;
+    final cmds = <List>[
+      for (final mid in (pk['move_ids'] as List)) [2, mid],
+      for (final (p, q) in lines) [0, 0, _moveVals(p, q, src, dest)],
+    ];
+    final base = splitSent(pk['origin']).$1;
+    await c.write('stock.picking', [pickingId], {
+      'scheduled_date': scheduledUtc,
+      'note': note.isEmpty ? false : note,
+      'move_ids': cmds,
+      'origin': base + (submit ? '|SENT@${nowUtc()}' : ''),
+    });
+  }
+
+  /// Store accepts sent requests (Odoo "Mark as To Do"): the outlet can't edit them any more.
+  Future<int> markTodo(List<int> ids) async {
+    var done = 0;
+    for (final pk in await c.read('stock.picking', ids, ['state', 'origin'])) {
+      if (pk['state'] != 'draft') continue;
+      if (splitSent(pk['origin']).$2 == null) throw AppError('This request was not sent by the outlet yet (still a draft).');
+      await c.execute('stock.picking', 'action_confirm', [[pk['id']]]);
+      done++;
+    }
+    return done;
+  }
+
+  /// Outlet cancel: only while nothing has been delivered yet.
+  Future<void> cancelRequest(Chain ch) async {
+    if (ch.deliveries.isNotEmpty) throw AppError('Part of this request is already delivered. Ask the store to close the balance.');
+    if (ch.open == null && ch.state != stDraft && ch.state != stSent) throw AppError('This request is already closed or cancelled.');
+    await c.execute('stock.picking', 'action_cancel', [[ch.open?.id ?? ch.id]]);
+  }
+
+  /// Store: no more trips -> cancel the open balance.
+  Future<void> closeBalance(int pickingId) async {
+    final pk = (await c.read('stock.picking', [pickingId], ['state'])).first;
+    if (!openStates.contains(pk['state'])) throw AppError('Only an open balance can be closed.');
+    await c.execute('stock.picking', 'action_cancel', [[pickingId]]);
+  }
+
+  // ------------------------------------------------------- reading data
+  Future<List<Picking>> _pickings(List domain, {String order = 'scheduled_date asc, id asc'}) async =>
+      (await c.searchRead('stock.picking', domain, pickFields, order: order)).map(Picking.new).toList();
+
+  static (double, double) _reqIss(String state, List<Rec> moves) {
+    if (state == 'done') {
+      return (
+        moves.fold(0.0, (a, m) => a + numOf(m['product_uom_qty'])),
+        moves.where((m) => m['state'] == 'done').fold(0.0, (a, m) => a + numOf(m['quantity'])),
+      );
+    }
+    if (state == 'cancel') return (moves.fold(0.0, (a, m) => a + numOf(m['product_uom_qty'])), 0.0);
+    // open: Odoo pre-fills 'quantity' with the reserved qty - that is not an issue
+    return (moves.where((m) => m['state'] != 'cancel').fold(0.0, (a, m) => a + numOf(m['product_uom_qty'])), 0.0);
+  }
+
+  Future<List<Picking>> _attachMoves(List<Picking> pickings) async {
+    if (pickings.isEmpty) return pickings;
+    final moves = await c.searchRead('stock.move', [['picking_id', 'in', pickings.map((p) => p.id).toList()]],
+        ['id', 'picking_id', 'product_id', 'product_uom_qty', 'quantity', 'product_uom', 'state', 'picked'],
+        order: 'id');
+    final pids = moves.map((m) => m2oId(m['product_id'])!).toSet().toList();
+    final prods = {
+      for (final p in await c.read('product.product', pids,
+          ['default_code', 'barcode', 'categ_id', 'display_name', 'name', 'uom_id', 'tracking']))
+        p['id'] as int: p
+    };
+    await _loadCategories(prods.values.map((p) => m2oId(p['categ_id'])).whereType<int>());
+    final byPick = <int, List<Rec>>{};
+    for (final m in moves) {
+      byPick.putIfAbsent(m2oId(m['picking_id'])!, () => []).add(m);
+    }
+    for (final p in pickings) {
+      final (oid, ref, run) = parseOrigin(p.origin);
+      p.outletId = oid;
+      p.ref = ref;
+      p.run = run;
+      p.outlet = oid != null ? outletName(oid) : '';
+      final agg = <int, Line>{};
+      for (final m in byPick[p.id] ?? <Rec>[]) {
+        final prod = prods[m2oId(m['product_id'])]!;
+        final ln = agg.putIfAbsent(
+            prod['id'] as int,
+            () => Line(prod['id'] as int, prod, str(prod['default_code']), str(prod['barcode']), str(prod['name']),
+                m2oName(m['product_uom']), departmentOf(prod['categ_id'])));
+        ln.moves.add(m);
+      }
+      for (final ln in agg.values) {
+        final (r, i) = _reqIss(p.state, ln.moves);
+        ln.requested = r;
+        ln.issued = i;
+        ln.allDemand = ln.moves.fold(0.0, (a, m) => a + numOf(m['product_uom_qty']));
+      }
+      p.lines = agg.values.toList();
+    }
+    return pickings;
+  }
+
+  /// tripNo = 1 + number of earlier transfers in its chain; rootName.
+  Future<void> _tripNumbers(List<Picking> pickings) async {
+    final names = <int, String>{for (final p in pickings) p.id: p.name};
+    final parents = <int, int?>{for (final p in pickings) p.id: m2oId(p.raw['backorder_id'])};
+    var todo = parents.values.whereType<int>().where((v) => !parents.containsKey(v)).toSet();
+    while (todo.isNotEmpty) {
+      for (final r in await c.read('stock.picking', todo.toList(), ['name', 'backorder_id'])) {
+        parents[r['id'] as int] = m2oId(r['backorder_id']);
+        names[r['id'] as int] = str(r['name']);
+      }
+      todo = parents.values.whereType<int>().where((v) => !parents.containsKey(v)).toSet();
+    }
+    for (final p in pickings) {
+      var n = 1, cur = p.id;
+      while (parents[cur] != null) {
+        n++;
+        cur = parents[cur]!;
+      }
+      p.tripNo = n;
+      p.rootName = names[cur] ?? p.name;
+    }
+  }
+
+  /// Individual transfers (an open one = what is still to deliver for a request).
+  Future<List<Picking>> requests({List<int>? outletIds, DateTime? from, DateTime? to, List<String>? states,
+      String dateField = 'scheduled_date'}) async {
+    final dom = [..._reqDomain()];
+    if (states != null) dom.add(['state', 'in', states]);
+    if (from != null) dom.add([dateField, '>=', dayStartUtc(from)]);
+    if (to != null) dom.add([dateField, '<=', dayEndUtc(to)]);
+    var res = await _attachMoves(await _pickings(dom));
+    if (outletIds != null && outletIds.isNotEmpty) res = res.where((p) => outletIds.contains(p.outletId)).toList();
+    await _tripNumbers(res);
+    for (final p in res) {
+      p.sentAt = splitSent(p.origin).$2;
+      p.sent = p.sentAt != null || p.state != 'draft';
+      p.late = p.tripNo == 1 && !p.note.contains(noRequestNote) && isLate(cfg, p.sentAt ?? p.raw['create_date'], p.scheduledDate);
+    }
+    return res;
+  }
+
+  Future<Picking?> request(int id) async {
+    final res = await _attachMoves(await _pickings([['id', '=', id]]));
+    if (res.isEmpty) return null;
+    await _tripNumbers(res);
+    return res.first;
+  }
+
+  // --------------------------------------------------------------- chains
+  /// One entry per outlet request (original + backorders), filtered by REQUIRED date.
+  Future<List<Chain>> chains({List<int>? outletIds, DateTime? from, DateTime? to, List<int>? rootIds,
+      bool includeCancelled = true}) async {
+    final dom = [..._reqDomain(), ['backorder_id', '=', false]];
+    if (rootIds != null) dom.add(['id', 'in', rootIds]);
+    if (from != null) dom.add(['scheduled_date', '>=', dayStartUtc(from)]);
+    if (to != null) dom.add(['scheduled_date', '<=', dayEndUtc(to)]);
+    var roots = await _pickings(dom);
+    if (outletIds != null && outletIds.isNotEmpty) {
+      roots = roots.where((r) => outletIds.contains(parseOrigin(r.origin).$1)).toList();
+    }
+    final members = <int, Picking>{for (final r in roots) r.id: r};
+    final parentOf = <int, int?>{for (final r in roots) r.id: null};
+    var frontier = members.keys.toList();
+    while (frontier.isNotEmpty) {
+      final kids = await _pickings([['backorder_id', 'in', frontier]]);
+      frontier = [];
+      for (final k in kids) {
+        if (!members.containsKey(k.id)) {
+          members[k.id] = k;
+          parentOf[k.id] = m2oId(k.raw['backorder_id']);
+          frontier.add(k.id);
+        }
+      }
+    }
+    await _attachMoves(members.values.toList());
+    int rootOf(int id) {
+      while (parentOf[id] != null) {
+        id = parentOf[id]!;
+      }
+      return id;
+    }
+
+    final groups = <int, List<Picking>>{};
+    for (final id in members.keys) {
+      groups.putIfAbsent(rootOf(id), () => []).add(members[id]!);
+    }
+    final out = <Chain>[];
+    for (final root in roots) {
+      final mem = (groups[root.id] ?? [root])..sort((a, b) => a.id.compareTo(b.id));
+      final ch = _makeChain(root, mem);
+      if (includeCancelled || ch.state != 'Cancelled') out.add(ch);
+    }
+    return out;
+  }
+
+  Chain _makeChain(Picking root, List<Picking> mem) {
+    final deliveries = mem.where((p) => p.state == 'done').toList();
+    final open = mem.where((p) => openStates.contains(p.state)).firstOrNull;
+    final lines = <int, Line>{};
+    for (final p in mem) {
+      for (final ln in p.lines) {
+        final c = lines.putIfAbsent(ln.productId, () => ln.copyEmpty());
+        if (openStates.contains(p.state) || p.state == 'draft') {
+          c.requested += ln.requested;
+          c.pending += ln.requested; // draft / sent / open: not delivered yet, not short
+        } else {
+          c.requested += ln.allDemand;
+          c.issued += ln.issued;
+          if (ln.issued > 0) c.trips.add((p.name, ln.issued));
+        }
+      }
+    }
+    for (final c in lines.values) {
+      c.short = (c.requested - c.issued - c.pending).clamp(0, double.infinity).toDouble();
+      c.over = (c.issued - c.requested).clamp(0, double.infinity).toDouble();
+    }
+    String state;
+    if (root.state == 'draft') {
+      state = splitSent(root.origin).$2 != null ? stSent : stDraft;
+    } else if (deliveries.isEmpty && open == null) {
+      state = 'Cancelled';
+    } else if (open != null && deliveries.isNotEmpty) {
+      state = 'Partly delivered';
+    } else if (open != null) {
+      state = stToDo;
+    } else {
+      state = lines.values.any((c) => c.short > 0) ? 'Closed short' : 'Delivered';
+    }
+    final oid = parseOrigin(root.origin).$1;
+    final late = !root.note.contains(noRequestNote) &&
+        isLate(cfg, splitSent(root.origin).$2 ?? root.raw['create_date'], root.scheduledDate);
+    return Chain(root, mem, deliveries, open, state, lines.values.toList(), late, oid, outletName(oid));
+  }
+
+  /// Lines of the shop's latest request, for "Repeat last request".
+  Future<(Chain?, List<(Rec, double)>)> lastRequestLines(int outletId) async {
+    final last = await c.searchRead('stock.picking', [
+      ..._reqDomain(),
+      ['backorder_id', '=', false],
+      ['state', '!=', 'cancel'],
+      ['origin', '=like', '$reqPrefix$outletId/%'],
+    ], ['id'], order: 'scheduled_date desc, id desc', limit: 1);
+    if (last.isEmpty) return (null, <(Rec, double)>[]);
+    final ch = (await chains(rootIds: [last.first['id'] as int])).first;
+    final allowed = await productsByIds(ch.lines.map((l) => l.productId));
+    return (ch, [for (final l in ch.lines) if (allowed.containsKey(l.productId) && l.requested > 0) (allowed[l.productId]!, l.requested)]);
+  }
+
+  /// Products this shop requested most often in the last [days] days.
+  Future<List<({int productId, int count, double qty})>> fastMovers(int outletId, {int days = 30, int limit = 60}) async {
+    final since = toOdoo(DateTime.now().subtract(Duration(days: days)));
+    final roots = await c.searchRead('stock.picking', [
+      ..._reqDomain(),
+      ['backorder_id', '=', false],
+      ['state', 'not in', ['draft', 'cancel']],
+      ['origin', '=like', '$reqPrefix$outletId/%'],
+      ['create_date', '>=', since],
+    ], ['id']);
+    if (roots.isEmpty) return [];
+    final chs = await chains(rootIds: roots.map((r) => r['id'] as int).toList());
+    final count = <int, int>{}, qty = <int, double>{};
+    for (final ch in chs) {
+      for (final l in ch.lines) {
+        count[l.productId] = (count[l.productId] ?? 0) + 1;
+        qty[l.productId] = (qty[l.productId] ?? 0) + l.requested;
+      }
+    }
+    final out = [for (final k in count.keys) (productId: k, count: count[k]!, qty: qty[k]!)];
+    out.sort((a, b) => a.count != b.count ? b.count.compareTo(a.count) : b.qty.compareTo(a.qty));
+    return out.take(limit).toList();
+  }
+
+  // ---------------------------------------------------------------- ISSUE
+  /// button_validate + answer Odoo's backorder question (keep balance or cancel it).
+  Future<void> _runValidate(int pickingId, {bool keepBalance = false}) async {
+    dynamic res = await c.execute('stock.picking', 'button_validate', [[pickingId]]);
+    var guard = 0;
+    while (res is Map && res['res_model'] != null && guard < 4) {
+      guard++;
+      final model = res['res_model'] as String;
+      final ctx = Map<String, dynamic>.from((res['context'] as Map?) ?? {});
+      if (model == 'stock.backorder.confirmation') {
+        final wiz = await c.create(model, {'pick_ids': [[4, pickingId]]}, context: ctx);
+        res = await c.execute(model, keepBalance ? 'process' : 'process_cancel_backorder', [[wiz]], {'context': ctx});
+      } else {
+        throw AppError('Odoo asked for extra confirmation ($model). Please validate this transfer in Odoo.');
+      }
+    }
+    final st = (await c.read('stock.picking', [pickingId], ['state'])).first['state'];
+    if (st != 'done') throw AppError('Odoo did not complete the transfer (state: $st).');
+  }
+
+  /// One trip. issued = {productId: qty}; extra = products not on the request.
+  /// Returns (receipt id, open balance id or null).
+  Future<(int?, int?)> issue(int pickingId, Map<int, double> issued,
+      {List<(Rec, double)> extra = const [], bool keepBalance = true, int run = 1}) async {
+    var pk = await request(pickingId);
+    if (pk == null) throw AppError('Request not found.');
+    if (pk.state == 'draft') throw AppError('This request is still a draft at the outlet (not marked To Do).');
+    if (!openStates.contains(pk.state)) throw AppError('This request is already issued or cancelled.');
+    final total = issued.values.fold(0.0, (a, b) => a + b) + extra.fold(0.0, (a, e) => a + e.$2);
+    if (total <= 0) throw AppError('Nothing to issue: all issued quantities are 0.');
+    final src = m2oId(pk.raw['location_id'])!, dest = m2oId(pk.raw['location_dest_id'])!;
+    issued = Map.of(issued);
+    if (extra.isNotEmpty) {
+      _checkLines(extra);
+      await c.write('stock.picking', [pickingId], {
+        'move_ids': [for (final (p, q) in extra) [0, 0, _moveVals(p, q, src, dest)]]
+      });
+      final drafts = await c.searchRead('stock.move', [['picking_id', '=', pickingId], ['state', '=', 'draft']], ['id']);
+      if (drafts.isNotEmpty) await c.execute('stock.picking', 'action_confirm', [[pickingId]]);
+      for (final (p, q) in extra) {
+        issued[p['id'] as int] = (issued[p['id'] as int] ?? 0) + q;
+      }
+      pk = (await request(pickingId))!;
+    }
+    for (final ln in pk.lines) {
+      final want = issued[ln.productId] ?? 0.0;
+      final live = ln.moves.where((m) => m['state'] != 'cancel' && m['state'] != 'done').toList();
+      for (var i = 0; i < live.length; i++) {
+        final q = i == 0 ? want : 0.0;
+        await c.write('stock.move', [live[i]['id'] as int], {'quantity': q, 'picked': q > 0});
+      }
+    }
+    await _runValidate(pickingId, keepBalance: keepBalance);
+    final rid = await ensureReceipt(pickingId, run: run);
+    final bo = await c.searchRead('stock.picking', [['backorder_id', '=', pickingId], ['state', 'in', openStates]], ['id'], limit: 1);
+    return (rid, bo.isEmpty ? null : bo.first['id'] as int);
+  }
+
+  // ------------------------------------------------------------- RECEIPT
+  List _receiptDomain() => [
+        ['picking_type_id', '=', cfg['picking_type_id']],
+        ['origin', '=like', '$rcvPrefix%'],
+        ['location_id', '=', cfg['transit_location_id']],
+      ];
+
+  /// Creates the Transit -> Outlet transfer for one trip (if not there yet).
+  Future<int?> ensureReceipt(int issuePickingId, {int? run}) async {
+    final pk = await request(issuePickingId);
+    if (pk == null || pk.state != 'done') return null;
+    final base = '$rcvPrefix${pk.outletId}/${pk.name}';
+    final found = await c.searchRead('stock.picking', ['|', ['origin', '=', base], ['origin', '=like', '$base/R%']], ['id'], limit: 1);
+    if (found.isNotEmpty) return found.first['id'] as int;
+    final lines = pk.lines.where((l) => l.issued > 0).toList();
+    if (lines.isEmpty) return null;
+    final src = cfg['transit_location_id'] as int, dest = pk.outletId!;
+    final rid = await c.create('stock.picking', {
+      'picking_type_id': cfg['picking_type_id'],
+      'location_id': src,
+      'location_dest_id': dest,
+      'origin': base + (run != null ? '/R$run' : ''),
+      'scheduled_date': pk.dateDone,
+      'move_ids': [
+        for (final l in lines)
+          [0, 0, {
+            'name': l.name, 'product_id': l.productId, 'product_uom_qty': l.issued,
+            'product_uom': m2oId(l.product['uom_id']), 'location_id': src, 'location_dest_id': dest,
+          }]
+      ],
+    });
+    await c.execute('stock.picking', 'action_confirm', [[rid]]);
+    return rid;
+  }
+
+  Future<List<Picking>> receipts({List<int>? outletIds, List<String>? states, DateTime? from, DateTime? to, int? run,
+      Set<String>? refs}) async {
+    final dom = [..._receiptDomain()];
+    if (outletIds != null && outletIds.isNotEmpty) dom.add(['location_dest_id', 'in', outletIds]);
+    if (states != null) dom.add(['state', 'in', states]);
+    if (from != null) dom.add(['scheduled_date', '>=', dayStartUtc(from)]);
+    if (to != null) dom.add(['scheduled_date', '<=', dayEndUtc(to)]);
+    var res = await _attachMoves(await _pickings(dom, order: 'scheduled_date desc, id desc'));
+    if (run != null) res = res.where((p) => p.run == run).toList();
+    if (refs != null) res = res.where((p) => refs.contains(p.ref)).toList();
+    return res;
+  }
+
+  Future<void> acceptReceipt(int receiptId) async {
+    final rc = (await _attachMoves(await _pickings([['id', '=', receiptId]]))).firstOrNull;
+    if (rc == null) throw AppError('Receipt not found.');
+    if (rc.state == 'done') throw AppError('Already received.');
+    for (final ln in rc.lines) {
+      for (final m in ln.moves) {
+        if (m['state'] != 'done' && m['state'] != 'cancel') {
+          await c.write('stock.move', [m['id'] as int], {'quantity': numOf(m['product_uom_qty']), 'picked': true});
+        }
+      }
+    }
+    await _runValidate(receiptId);
+  }
+
+  // --------------------------------------------------------- dispatch data
+  /// Trips loaded on the vehicle (one receipt per trip), shaped like issued pickings.
+  Future<List<Picking>> dispatchData(DateTime from, DateTime to, {List<int>? outletIds, int? run}) async {
+    final rcs = await receipts(outletIds: outletIds, from: from, to: to, run: run);
+    final names = rcs.map((r) => r.ref).toSet().toList();
+    final issues = <String, Picking>{};
+    if (names.isNotEmpty) {
+      final ps = (await c.searchRead('stock.picking', [['name', 'in', names]], ['id', 'name', 'backorder_id', 'date_done']))
+          .map(Picking.new)
+          .toList();
+      await _tripNumbers(ps);
+      for (final p in ps) {
+        issues[p.name] = p;
+      }
+    }
+    rcs.sort((a, b) => a.outlet != b.outlet ? a.outlet.compareTo(b.outlet) : a.id.compareTo(b.id));
+    final out = <Picking>[];
+    for (final r in rcs) {
+      final ip = issues[r.ref];
+      final d = Picking({
+        'id': r.id, 'name': r.ref, 'state': 'done',
+        'date_done': ip?.dateDone.isNotEmpty == true ? ip!.dateDone : r.scheduledDate,
+        'scheduled_date': r.scheduledDate, 'origin': r.origin,
+      })
+        ..outletId = r.outletId
+        ..outlet = r.outlet
+        ..run = r.run
+        ..receiptName = r.name
+        ..tripNo = ip?.tripNo ?? 1
+        ..rootName = ip?.rootName ?? r.ref
+        ..lines = [for (final l in r.lines) l..issued = l.requested];
+      out.add(d);
+    }
+    return out;
+  }
+
+  // ----------------------------------------------------- shortage report
+  Future<List<Chain>> shortageData(DateTime? from, DateTime? to, {List<int>? outletIds}) async {
+    var chs = await chains(outletIds: outletIds, from: from, to: to, includeCancelled: false);
+    chs = chs.where((c) => c.state != stDraft && c.state != stSent).toList();
+    final names = <String, Chain>{for (final c in chs) for (final p in c.deliveries) p.name: c};
+    final received = <String, double>{}, transit = <String, double>{};
+    if (names.isNotEmpty) {
+      for (final r in await receipts(outletIds: outletIds, refs: names.keys.toSet())) {
+        final ch = names[r.ref]!;
+        for (final l in r.lines) {
+          final k = '${ch.id}/${l.productId}';
+          final m = r.state == 'done' ? received : transit;
+          m[k] = (m[k] ?? 0) + l.requested;
+        }
+      }
+    }
+    for (final ch in chs) {
+      for (final l in ch.lines) {
+        l.received = received['${ch.id}/${l.productId}'] ?? 0;
+        l.inTransit = transit['${ch.id}/${l.productId}'] ?? 0;
+      }
+    }
+    return chs;
+  }
+}

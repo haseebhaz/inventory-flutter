@@ -1,0 +1,375 @@
+// Report builders: each returns a format-neutral Report that print/render.dart turns into
+// an A4 PDF, an 80mm PDF / image, or ESC/POS text. Same reports as the Windows Python app.
+import 'package:intl/intl.dart';
+
+import '../core/services.dart';
+import '../core/util.dart';
+
+class Col {
+  final String label;
+  final bool right;
+  final int width; // fixed chars on thermal (0 = flexible product column)
+  final bool a4Only;
+  const Col(this.label, {this.right = false, this.width = 0, this.a4Only = false});
+}
+
+class RRow {
+  final List<String> cells;
+  final bool sub; // indented shop line under a product (thermal production sheet)
+  const RRow(this.cells, {this.sub = false});
+}
+
+class Section {
+  final String heading;
+  final List<Col> columns;
+  final List<RRow> rows;
+  final List<String>? total;
+  final List<(String, String)> meta;
+  final bool pageBreak;
+  bool cutAfter;
+  final List<String> signatures;
+  Section(this.heading, this.columns, this.rows,
+      {this.total, this.meta = const [], this.pageBreak = false, this.cutAfter = false, this.signatures = const []});
+}
+
+class Report {
+  String title;
+  final List<(String, String)> meta;
+  final List<Section> sections;
+  final String company;
+  String footer;
+  final String printedAt = DateFormat('dd-MM-yyyy HH:mm').format(DateTime.now());
+  Report(this.title, this.meta, this.sections, {this.company = '', this.footer = ''});
+}
+
+/// Common view of a single transfer or a whole request (chain) for reports.
+class Src {
+  final int? outletId;
+  final String outlet, name, state, scheduledDate, dateDone, receiptName, rootName;
+  final int tripNo;
+  final int? run;
+  final List<Line> lines;
+  Src(this.outletId, this.outlet, this.name, this.state, this.scheduledDate, this.lines,
+      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run});
+  factory Src.p(Picking p) => Src(p.outletId, p.outlet, p.name, stateLabel[p.state] ?? p.state, p.scheduledDate, p.lines,
+      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run);
+  factory Src.c(Chain c) => Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '');
+}
+
+const reportTypes = {
+  'production': 'Production sheet - by department (shop-wise + total)',
+  'req_total': 'Requests - total wise (all shops)',
+  'req_shop': 'Requests - shop wise',
+  'req_matrix': 'Requests - product x shop matrix',
+  'iss_shop': 'Issue - shop wise (requested vs issued)',
+  'iss_total': 'Issue - total wise (requested vs issued)',
+  'dispatch': 'Driver dispatch note - shop wise (per vehicle run)',
+  'shortage': 'Shortage report - requested vs delivered vs received (date-wise)',
+};
+
+String period(DateTime? from, DateTime? to) {
+  if (from == null) return 'All dates';
+  final a = fmtDate(from), b = fmtDate(to ?? from);
+  return a == b ? a : '$a to $b';
+}
+
+Map<int?, String> _shops(List<Src> ps) {
+  final s = [...ps]..sort((a, b) => a.outlet.compareTo(b.outlet));
+  return {for (final p in s) p.outletId: p.outlet};
+}
+
+class _Tot {
+  final Line line;
+  final Map<int?, double> byShop = {};
+  double requested = 0, issued = 0;
+  _Tot(this.line);
+}
+
+List<_Tot> _productTotals(List<Src> ps, {bool byIssued = false}) {
+  final out = <int, _Tot>{};
+  for (final p in ps) {
+    for (final l in p.lines) {
+      final d = out.putIfAbsent(l.productId, () => _Tot(l));
+      d.byShop[p.outletId] = (d.byShop[p.outletId] ?? 0) + (byIssued ? l.issued : l.requested);
+      d.requested += l.requested;
+      d.issued += l.issued;
+    }
+  }
+  final v = out.values.toList()
+    ..sort((a, b) {
+      final x = a.line.department.compareTo(b.line.department);
+      if (x != 0) return x;
+      final y = a.line.code.compareTo(b.line.code);
+      return y != 0 ? y : a.line.name.compareTo(b.line.name);
+    });
+  return v;
+}
+
+String _item(Line l) => l.code.isNotEmpty ? '[${l.code}] ${l.name}' : l.name;
+String _q(double v) => fmtQty(v);
+double _sum(Iterable<double> it) => it.fold(0.0, (a, b) => a + b);
+
+Report build(String kind, List<Src> ps, String fmt,
+    {DateTime? from, DateTime? to, String company = '', Set<String>? departments}) {
+  final per = period(from, to);
+  switch (kind) {
+    case 'production':
+      return productionSheet(ps, fmt, per, company, departments);
+    case 'req_total':
+      return totals(ps, per, company, issue: false);
+    case 'req_shop':
+      return shopWise(ps, per, company, issue: false);
+    case 'req_matrix':
+      return matrix(ps, fmt, per, company);
+    case 'iss_shop':
+      return shopWise(ps, per, company, issue: true);
+    case 'iss_total':
+      return totals(ps, per, company, issue: true);
+    case 'dispatch':
+      return dispatch(ps, per, company);
+  }
+  throw ArgumentError(kind);
+}
+
+Report productionSheet(List<Src> ps, String fmt, String per, String company, [Set<String>? departments]) {
+  final shops = _shops(ps);
+  final byDept = <String, List<_Tot>>{};
+  for (final d in _productTotals(ps)) {
+    byDept.putIfAbsent(d.line.department, () => []).add(d);
+  }
+  final sections = <Section>[];
+  for (final dept in byDept.keys.toList()..sort()) {
+    if (departments != null && departments.isNotEmpty && !departments.contains(dept)) continue;
+    final items = byDept[dept]!;
+    List<Col> cols;
+    List<RRow> rows;
+    List<String> total;
+    if (fmt == 'a4') {
+      cols = [const Col('Code', width: 6), const Col('Product'), const Col('UoM', width: 5),
+        for (final n in shops.values) Col(n, right: true, width: 6), const Col('TOTAL', right: true, width: 7)];
+      rows = [
+        for (final d in items)
+          RRow([d.line.code, d.line.name, d.line.uom,
+            for (final s in shops.keys) (d.byShop[s] ?? 0) > 0 ? _q(d.byShop[s]!) : '-', _q(d.requested)])
+      ];
+      total = ['', 'Total', '', for (final s in shops.keys) _q(_sum(items.map((d) => d.byShop[s] ?? 0))),
+        _q(_sum(items.map((d) => d.requested)))];
+    } else {
+      cols = [const Col('Item'), const Col('UoM', width: 5), const Col('Total', right: true, width: 7)];
+      rows = [];
+      for (final d in items) {
+        rows.add(RRow([_item(d.line), d.line.uom, _q(d.requested)]));
+        shops.forEach((s, n) {
+          if ((d.byShop[s] ?? 0) > 0) rows.add(RRow(['  $n', '', _q(d.byShop[s]!)], sub: true));
+        });
+      }
+      total = ['Total qty', '', _q(_sum(items.map((d) => d.requested)))];
+    }
+    sections.add(Section('DEPARTMENT: $dept', cols, rows,
+        total: total, meta: [('Items', '${items.length}')], pageBreak: sections.isNotEmpty, cutAfter: true,
+        signatures: ['Prepared by', 'Production']));
+  }
+  return Report('PRODUCTION REQUEST SHEET',
+      [('Required date', per), ('Shops', shops.values.isEmpty ? '-' : shops.values.join(', '))], sections,
+      company: company);
+}
+
+Report totals(List<Src> ps, String per, String company, {required bool issue}) {
+  final items = _productTotals(ps);
+  List<Col> cols;
+  List<RRow> rows;
+  List<String> total;
+  String title;
+  if (issue) {
+    cols = [const Col('Code', width: 6, a4Only: true), const Col('Product'), const Col('UoM', width: 5),
+      const Col('Req', right: true, width: 6), const Col('Issued', right: true, width: 7), const Col('Diff', right: true, width: 6)];
+    rows = [for (final d in items) RRow([d.line.code, d.line.name, d.line.uom, _q(d.requested), _q(d.issued), _q(d.issued - d.requested)])];
+    final tr = _sum(items.map((d) => d.requested)), ti = _sum(items.map((d) => d.issued));
+    total = ['', 'TOTAL', '', _q(tr), _q(ti), _q(ti - tr)];
+    title = 'ISSUE SUMMARY - TOTAL WISE';
+  } else {
+    cols = [const Col('Code', width: 6, a4Only: true), const Col('Product'), const Col('UoM', width: 5),
+      const Col('Dept', width: 10, a4Only: true), const Col('Qty', right: true, width: 8)];
+    rows = [for (final d in items) RRow([d.line.code, d.line.name, d.line.uom, d.line.department, _q(d.requested)])];
+    total = ['', 'TOTAL', '', '', _q(_sum(items.map((d) => d.requested)))];
+    title = 'REQUEST SUMMARY - TOTAL WISE';
+  }
+  final shops = _shops(ps);
+  return Report(title, [('Date', per), ('Shops', shops.values.isEmpty ? '-' : shops.values.join(', ')), ('Requests', '${ps.length}')],
+      [Section('All shops', cols, rows, total: total)], company: company);
+}
+
+Map<int?, List<Src>> _byShop(List<Src> ps, int Function(Src, Src) order) {
+  final s = [...ps]..sort(order);
+  final m = <int?, List<Src>>{};
+  for (final p in s) {
+    m.putIfAbsent(p.outletId, () => []).add(p);
+  }
+  return m;
+}
+
+Report shopWise(List<Src> ps, String per, String company, {required bool issue}) {
+  final byShop = _byShop(ps, (a, b) => a.outlet != b.outlet ? a.outlet.compareTo(b.outlet) : a.scheduledDate.compareTo(b.scheduledDate));
+  final sections = <Section>[];
+  for (final picks in byShop.values) {
+    final items = _productTotals(picks);
+    List<Col> cols;
+    List<RRow> rows;
+    List<String> total;
+    final tr = _sum(items.map((d) => d.requested)), ti = _sum(items.map((d) => d.issued));
+    if (issue) {
+      cols = [const Col('Code', width: 6, a4Only: true), const Col('Product'), const Col('UoM', width: 5),
+        const Col('Req', right: true, width: 6), const Col('Issued', right: true, width: 7), const Col('Diff', right: true, width: 6)];
+      rows = [for (final d in items) RRow([d.line.code, d.line.name, d.line.uom, _q(d.requested), _q(d.issued), _q(d.issued - d.requested)])];
+      total = ['', 'TOTAL', '', _q(tr), _q(ti), _q(ti - tr)];
+    } else {
+      cols = [const Col('Code', width: 6, a4Only: true), const Col('Product'), const Col('UoM', width: 5),
+        const Col('Req', right: true, width: 6), const Col('Issued', right: true, width: 7)];
+      rows = [for (final d in items) RRow([d.line.code, d.line.name, d.line.uom, _q(d.requested), d.issued > 0 ? _q(d.issued) : '-'])];
+      total = ['', 'TOTAL', '', _q(tr), _q(ti)];
+    }
+    final refs = picks.map((p) => '${p.name} (${p.state})').join(', ');
+    sections.add(Section('SHOP: ${picks.first.outlet}', cols, rows,
+        total: total, meta: [('Ref', refs)], pageBreak: sections.isNotEmpty, cutAfter: true));
+  }
+  return Report(issue ? 'ISSUE REPORT - SHOP WISE' : 'REQUEST REPORT - SHOP WISE', [('Date', per)], sections, company: company);
+}
+
+Report matrix(List<Src> ps, String fmt, String per, String company) {
+  if (fmt != 'a4') {
+    return productionSheet(ps, fmt, per, company)..title = 'REQUESTS - PRODUCT x SHOP';
+  }
+  final shops = _shops(ps);
+  final items = _productTotals(ps);
+  final cols = [const Col('Code', width: 6), const Col('Product'), const Col('UoM', width: 5), const Col('Dept', width: 8),
+    for (final n in shops.values) Col(n, right: true, width: 6), const Col('TOTAL', right: true, width: 7)];
+  final rows = [
+    for (final d in items)
+      RRow([d.line.code, d.line.name, d.line.uom, d.line.department,
+        for (final s in shops.keys) (d.byShop[s] ?? 0) > 0 ? _q(d.byShop[s]!) : '-', _q(d.requested)])
+  ];
+  final total = ['', 'TOTAL', '', '', for (final s in shops.keys) _q(_sum(items.map((d) => d.byShop[s] ?? 0))),
+    _q(_sum(items.map((d) => d.requested)))];
+  return Report('REQUESTS - PRODUCT x SHOP', [('Date', per)], [Section('All departments', cols, rows, total: total)], company: company);
+}
+
+Report dispatch(List<Src> ps, String per, String company, {String driver = '', String vehicle = '', int? run}) {
+  final byShop = _byShop(ps, (a, b) => a.outlet != b.outlet ? a.outlet.compareTo(b.outlet) : a.dateDone.compareTo(b.dateDone));
+  final sections = <Section>[];
+  for (final picks in byShop.values) {
+    final items = _productTotals(picks, byIssued: true);
+    const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5), Col('Qty', right: true, width: 8)];
+    final rows = [for (final d in items) if (d.issued > 0) RRow([d.line.code, d.line.name, d.line.uom, _q(d.issued)])];
+    final total = ['', 'TOTAL (${rows.length} items)', '', _q(_sum(items.map((d) => d.issued)))];
+    final reqs = (picks.map((p) => p.rootName.isNotEmpty ? p.rootName : p.name).toSet().toList()..sort()).join(', ');
+    final meta = [
+      ('Request', reqs),
+      ('Delivery', picks.map((p) => 'trip ${p.tripNo}${p.run != null ? ' (run ${p.run})' : ''}').join(', ')),
+      ('Issue ref', picks.map((p) => p.name).join(', ')),
+      ('Receipt ref', picks.map((p) => p.receiptName.isEmpty ? '-' : p.receiptName).join(', ')),
+      ('Issued', picks.map((p) => fmtDt(p.dateDone)).join(', ')),
+    ];
+    sections.add(Section('DELIVER TO: ${picks.first.outlet}', cols, rows,
+        total: total, meta: meta, pageBreak: sections.isNotEmpty, cutAfter: true,
+        signatures: ['Store keeper', 'Driver', 'Shop received by']));
+  }
+  final meta = [('Date', per), ('Shops', '${byShop.length}')];
+  if (run != null) meta.add(('Vehicle run', '$run'));
+  if (driver.isNotEmpty) meta.add(('Driver', driver));
+  if (vehicle.isNotEmpty) meta.add(('Vehicle', vehicle));
+  return Report('DELIVERY NOTE - DRIVER', meta, sections, company: company);
+}
+
+Report shortage(List<Chain> chains, String per, String company, {bool onlyIssues = true}) {
+  const cols = [Col('Code', width: 5, a4Only: true), Col('Product'), Col('UoM', width: 5), Col('Req', right: true, width: 5),
+    Col('Deliv', right: true, width: 5), Col('Recv', right: true, width: 5), Col('Transit', right: true, width: 5, a4Only: true),
+    Col('ToDel', right: true, width: 5), Col('Short', right: true, width: 5)];
+  final sections = <Section>[];
+  final grand = List<double>.filled(6, 0);
+  final sorted = [...chains]
+    ..sort((a, b) {
+      final x = a.scheduledDate.compareTo(b.scheduledDate);
+      if (x != 0) return x;
+      final y = a.outlet.compareTo(b.outlet);
+      return y != 0 ? y : a.id.compareTo(b.id);
+    });
+  for (final ch in sorted) {
+    final rows = <RRow>[];
+    final tot = List<double>.filled(6, 0);
+    for (final l in ch.lines) {
+      final vals = [l.requested, l.issued, l.received, l.inTransit, l.pending, l.short];
+      for (var i = 0; i < 6; i++) {
+        tot[i] += vals[i];
+      }
+      if (onlyIssues && l.short == 0 && l.pending == 0 && l.inTransit == 0) continue;
+      rows.add(RRow([l.code, l.name, l.uom, for (final v in vals) v != 0 ? _q(v) : '-']));
+    }
+    for (var i = 0; i < 6; i++) {
+      grand[i] += tot[i];
+    }
+    if (onlyIssues && rows.isEmpty) continue;
+    var trips = [for (var i = 0; i < ch.deliveries.length; i++) 'trip ${i + 1} ${fmtDt(ch.deliveries[i].dateDone)}'].join('; ');
+    if (trips.isEmpty) trips = 'none yet';
+    final status = ch.state + (tot[3] != 0 ? '  - awaiting shop acceptance' : '');
+    sections.add(Section('${fmtDt(ch.scheduledDate, time: false)}  ${ch.outlet}', cols, rows,
+        total: ['', 'TOTAL', '', for (final v in tot) _q(v)],
+        meta: [('Request', ch.name + (ch.late ? '   LATE ORDER' : '')), ('Status', status), ('Deliveries', trips)]));
+  }
+  if (sections.isNotEmpty) sections.last.cutAfter = true;
+  return Report('SHORTAGE REPORT', [
+    ('Required date', per),
+    ('Shown', onlyIssues ? 'only lines with shortage / pending' : 'all lines'),
+    ('All requests', 'req ${_q(grand[0])}  deliv ${_q(grand[1])}  recv ${_q(grand[2])}  short ${_q(grand[5])}'),
+  ], sections, company: company)
+    ..footer = 'Deliv = loaded on vehicle (all trips). Recv = accepted by shop. Transit = delivered, not yet '
+        'accepted. ToDel = still to deliver. Short = request closed without that qty.';
+}
+
+/// Checking sheet from the Issue screen: requested vs issued as typed now.
+class IssueRow {
+  final Map<String, dynamic> product;
+  final String code, barcode, name, dept, uom;
+  final double req;
+  double iss;
+  final bool extra;
+  IssueRow(this.product, this.code, this.barcode, this.name, this.dept, this.uom, this.req, this.iss, this.extra);
+}
+
+Report issueSheet(String outlet, String request, int tripNo, String scheduled, bool late, List<IssueRow> rows,
+    String company, {int? run}) {
+  const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5),
+    Col('Req', right: true, width: 6), Col('Issued', right: true, width: 7)];
+  final lines = [for (final r in rows) RRow([r.code, r.name + (r.extra ? ' (extra)' : ''), r.uom, _q(r.req), r.iss > 0 ? _q(r.iss) : '-'])];
+  final total = ['', 'TOTAL (${rows.length} items)', '', _q(_sum(rows.map((r) => r.req))), _q(_sum(rows.map((r) => r.iss)))];
+  final meta = [('Request', request), ('Trip', '$tripNo'), ('Required', fmtDt(scheduled, time: false) + (late ? '  LATE' : ''))];
+  if (run != null) meta.add(('Vehicle run', '$run'));
+  return Report('ISSUE SHEET', meta,
+      [Section('SHOP: $outlet', cols, lines, total: total, cutAfter: true, signatures: ['Store keeper'])], company: company);
+}
+
+Report requestReview(String outlet, String required, String note, List<(Map<String, dynamic>, double)> lines, String company,
+    {bool late = false, String status = 'NOT YET SENT', String ref = ''}) {
+  const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5), Col('Qty', right: true, width: 8)];
+  final rows = [for (final (p, q) in lines) RRow([str(p['default_code']), str(p['name']), m2oName(p['uom_id']), _q(q)])];
+  final total = ['', 'TOTAL (${rows.length} items)', '', _q(_sum(lines.map((l) => l.$2)))];
+  final meta = [('Shop', outlet), ('Required', required + (late ? '   LATE ORDER' : '')), ('Status', status)];
+  if (ref.isNotEmpty) meta.insert(0, ('Request', ref));
+  if (note.isNotEmpty) meta.add(('Note', note));
+  return Report('STOCK REQUEST', meta,
+      [Section('', cols, rows, total: total, cutAfter: true, signatures: ['Requested by'])], company: company);
+}
+
+Report receiptNote(Picking rc, String company) {
+  const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5), Col('Qty', right: true, width: 8)];
+  final rows = [for (final l in rc.lines) RRow([l.code, l.name, l.uom, _q(l.requested)])];
+  final total = ['', 'TOTAL', '', _q(_sum(rc.lines.map((l) => l.requested)))];
+  return Report('GOODS RECEIVED NOTE', [
+    ('Shop', rc.outlet), ('Receipt', rc.name), ('Issue ref', rc.ref), ('Status', rc.state == 'done' ? 'Received' : 'Pending'),
+  ], [Section('', cols, rows, total: total, signatures: ['Received by'])], company: company);
+}
+
+Report printerTest(String company, int chars) => Report('PRINTER TEST', [('Width', '$chars chars')], [
+      Section('TEST SHOP', const [Col('Product'), Col('Qty', right: true, width: 8)],
+          const [RRow(['Croissant Butter', '20']), RRow(['كبة لحم Kibbeh', '5']), RRow(['BlueBerry Filling kg', '2.5'])],
+          total: const ['TOTAL', '27.5'], cutAfter: true, signatures: const ['Driver'])
+    ], company: company.isEmpty ? 'Company' : company);

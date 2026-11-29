@@ -1,0 +1,49 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:inventory/core/config.dart';
+import 'package:inventory/core/services.dart';
+import 'package:inventory/core/util.dart';
+import 'package:inventory/print/render.dart';
+import 'package:inventory/print/reports.dart';
+
+void main() {
+  test('origin markers match the Windows app', () {
+    expect(parseOrigin('SR/12/Shop A'), (12, 'Shop A', null));
+    expect(parseOrigin('SR/12/Shop A|SENT@2026-11-29 16:05:00'), (12, 'Shop A', null));
+    expect(parseOrigin('SRR/12/WH/INT/00005/R2'), (12, 'WH/INT/00005', 2));
+    expect(parseOrigin('SRR/7/WH/INT/00009'), (7, 'WH/INT/00009', null));
+    expect(parseOrigin('PO0001'), (null, '', null));
+    expect(splitSent('SR/1/X|SENT@2026-11-29 16:05:00'), ('SR/1/X', '2026-11-29 16:05:00'));
+    expect(splitSent('SR/1/X'), ('SR/1/X', null));
+  });
+
+  test('quantities format like the Windows app', () {
+    expect(fmtQty(10), '10');
+    expect(fmtQty(2.5), '2.5');
+    expect(fmtQty(0.125), '0.125');
+    expect(fmtQty(3.0004), '3');
+  });
+
+  test('cut-off and LATE', () {
+    final cfg = Config(defaults());
+    final (d1, after1) = cutoffInfo(cfg, DateTime(2026, 11, 29, 20, 59));
+    expect(after1, false);
+    expect(d1, DateTime(2026, 11, 30));
+    final (d2, after2) = cutoffInfo(cfg, DateTime(2026, 11, 29, 21, 5));
+    expect(after2, true);
+    expect(d2, DateTime(2026, 12, 1));
+    final required = toOdoo(DateTime(2026, 11, 30, 6));
+    expect(isLate(cfg, toOdoo(DateTime(2026, 11, 29, 20, 0)), required), false);
+    expect(isLate(cfg, toOdoo(DateTime(2026, 11, 29, 22, 0)), required), true);
+  });
+
+  test('ESC/POS text lays out columns in 48 chars', () {
+    final r = printerTest('Test Co', 48);
+    final bytes = escposText(r, chars: 48);
+    final text = String.fromCharCodes(bytes.where((b) => b == 10 || (b >= 32 && b < 127)));
+    expect(text.contains('Croissant Butter'), true);
+    for (final line in text.split('\n')) {
+      expect(line.length <= 60, true, reason: line);
+    }
+    expect(thermalBlocks(r).length, 1);
+  });
+}
