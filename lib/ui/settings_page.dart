@@ -160,9 +160,11 @@ class _SettingsPageState extends State<SettingsPage> {
                             (l['id'] == c['store_location_id'] ? '   (central store)' : l['id'] == c['transit_location_id'] ? '   (transit)' : '')),
                       ),
                   const SizedBox(height: 12),
-                  _dd<int>("This shop (outlet mode)", c['outlet_location_id'] as int?,
-                      [for (final e in chosen.entries) (e.key, e.value)], (v) => setState(() => c['outlet_location_id'] = v)),
-                  const SizedBox(height: 12),
+                  if (c['mode'] == 'outlet') ...[
+                    _dd<int>("This shop (outlet mode)", c['outlet_location_id'] as int?,
+                        [for (final e in chosen.entries) (e.key, e.value)], (v) => setState(() => c['outlet_location_id'] = v)),
+                    const SizedBox(height: 12),
+                  ],
                   _dd<String>('Department from category', str(c['department_level']), const [
                     ('top', 'Top-level category (Bakery / Cakes → Bakery)'),
                     ('last', 'Last level (→ Cakes)'),
