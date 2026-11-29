@@ -1,4 +1,6 @@
 // Adaptive app shell: dark sidebar + header on PC / tablet, bottom tabs on phones.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/config.dart';
@@ -13,6 +15,7 @@ import 'reports_page.dart';
 import 'request_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
+import 'update_ui.dart';
 
 class PageDef {
   final String title;
@@ -31,6 +34,24 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   AppState get app => widget.app;
   final _keys = <String, GlobalKey>{};
+  Timer? _updTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) checkUpdates(context);
+    });
+    _updTimer = Timer.periodic(const Duration(hours: 6), (_) {
+      if (mounted) checkUpdates(context);
+    });
+  }
+
+  @override
+  void dispose() {
+    _updTimer?.cancel();
+    super.dispose();
+  }
 
   List<PageDef> _pages() {
     final store = app.isStore;
@@ -77,7 +98,15 @@ class _ShellState extends State<Shell> {
               _kv('User', str(app.cfg['login'])),
               _kv('This device', app.isStore ? 'Central store' : 'Outlet - ${app.service?.outletName(app.myOutlet) ?? ''}'),
             ]),
-            actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+            actions: [
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(c);
+                    checkUpdates(context, manual: true);
+                  },
+                  child: const Text('Check for updates')),
+              FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK')),
+            ],
           ));
 
   Widget _kv(String k, String v) => Padding(

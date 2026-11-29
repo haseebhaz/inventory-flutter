@@ -4,6 +4,22 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish this build to updates.carawan.org (all PCs / phones get it)"
+        type: boolean
+        default: false
+      notes:
+        description: "What's new (shown in the update message)"
+        type: string
+        default: ""
+      mandatory:
+        description: "Force the update (no 'Later' button)"
+        type: boolean
+        default: false
+
+env:
+  UPDATE_URL: https://updates.carawan.org
 
 jobs:
   android:
@@ -22,8 +38,14 @@ jobs:
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Tests
         run: if ls test/*_test.dart >/dev/null 2>&1; then flutter test; fi
+      - name: Android release signing
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: python3 tool/android_signing.py
       - name: Build APK
-        run: flutter build apk --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC"
+        env: { UPDATE_PUBKEY: "${{ secrets.UPDATE_PUBKEY }}" }
+        run: flutter build apk --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC" --dart-define=UPDATE_URL=$UPDATE_URL --dart-define=UPDATE_PUBKEY="$UPDATE_PUBKEY"
       - run: mv build/app/outputs/flutter-apk/app-release.apk Inventory_v$APPVER.apk
       - uses: actions/upload-artifact@v4
         with: { name: "Inventory-android-v${{ env.APPVER }}", path: "Inventory_v*.apk" }
@@ -40,9 +62,68 @@ jobs:
       - run: bash tool/prepare.sh
       - run: flutter pub get
       - name: Build Windows
-        run: flutter build windows --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC"
+        env: { UPDATE_PUBKEY: "${{ secrets.UPDATE_PUBKEY }}" }
+        run: flutter build windows --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC" --dart-define=UPDATE_URL=$UPDATE_URL --dart-define=UPDATE_PUBKEY="$UPDATE_PUBKEY"
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "Inventory_Windows_v$env:APPVER.zip"
       - uses: actions/upload-artifact@v4
         with: { name: "Inventory-windows-v${{ env.APPVER }}", path: "Inventory_Windows_v*.zip" }
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Write signed update manifests
+        env:
+          UPDATE_SIGN_KEY: ${{ secrets.UPDATE_SIGN_KEY }}
+          NOTES: ${{ inputs.notes }}
+          MANDATORY: ${{ inputs.mandatory }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          VER="$(cat version.txt).$BUILD"
+          test -n "$UPDATE_SIGN_KEY" || { echo "::error::Secret UPDATE_SIGN_KEY missing"; exit 1; }
+          printf '%s\n' "$UPDATE_SIGN_KEY" > /tmp/sign.pem
+          mkdir -p out/windows out/android
+          mv dist/Inventory_Windows_v$VER.zip out/windows/
+          mv dist/Inventory_v$VER.apk out/android/
+          for P in windows android; do
+            F=$(ls out/$P | head -1)
+            SHA=$(sha256sum "out/$P/$F" | cut -d' ' -f1)
+            printf 'inventory|%s|%s|%s|%s' "$P" "$BUILD" "$VER" "$SHA" > /tmp/msg
+            openssl pkeyutl -sign -inkey /tmp/sign.pem -rawin -in /tmp/msg -out /tmp/sig
+            python3 - "$P" "$F" "$SHA" "$(base64 -w0 /tmp/sig)" "$VER" <<'PY'
+          import json, os, sys, datetime
+          p, f, sha, sig, ver = sys.argv[1:]
+          json.dump({"version": ver, "build": int(os.environ["BUILD"]), "file": f, "sha256": sha,
+                     "size": os.path.getsize(f"out/{p}/{f}"), "notes": os.environ.get("NOTES", ""),
+                     "mandatory": os.environ.get("MANDATORY") == "true",
+                     "date": datetime.datetime.utcnow().strftime("%d-%m-%Y %H:%M UTC"), "sig": sig},
+                    open(f"out/{p}/latest.json", "w"), indent=1)
+          PY
+          done
+          rm -f /tmp/sign.pem
+          python3 tool/download_page.py out "$VER"
+          cat out/*/latest.json
+      - name: Upload to server
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -m 600 /dev/null /tmp/key && printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > /tmp/kh
+          SSH="ssh -i /tmp/key -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=yes"
+          H=inventory-deploy@hazkart.carawan.org
+          # files first, then the manifests and page, so no PC ever sees a manifest without its file
+          rsync -e "$SSH" out/windows/*.zip $H:windows/
+          rsync -e "$SSH" out/android/*.apk $H:android/
+          rsync -e "$SSH" out/windows/latest.json $H:windows/
+          rsync -e "$SSH" out/android/latest.json $H:android/
+          rsync -e "$SSH" out/index.html $H:
+          rm -f /tmp/key
