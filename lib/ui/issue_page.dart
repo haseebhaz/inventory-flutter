@@ -227,7 +227,7 @@ class _IssuePageState extends State<IssuePage> {
     printDialog(
         context,
         (fmt) => rp.issueSheet(c.outlet, c.p?.rootName ?? 'no request', c.p?.tripNo ?? 1, c.p?.scheduledDate ?? nowUtc(), c.p?.late ?? false,
-            rows, company, run: vRun),
+            rows, company, run: vRun, requestedBy: c.p?.requestedBy ?? ''),
         app.cfg.print);
   }
 
@@ -316,7 +316,7 @@ class _IssuePageState extends State<IssuePage> {
               dense: true,
               title: Text('${p.outlet}  ·  ${p.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
               subtitle: Text('Required ${fmtDt(p.scheduledDate, time: false)}  ·  ${p.tripNo == 1 ? '1st' : 'balance - trip ${p.tripNo}'}'
-                  '  ·  ${p.lines.length} lines${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
+                  '  ·  ${p.lines.length} lines${p.requestedBy.isNotEmpty ? '  ·  by ${p.requestedBy}' : ''}${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
               trailing: Wrap(spacing: 4, children: [
                 if (p.late) statusChip('LATE', Brand.orange),
                 statusChip(isNew ? 'NEW ${fmtDt(p.sentAt)}' : 'To Do', isNew ? Brand.newBlue : const Color(0xFFE8EEF8)),

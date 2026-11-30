@@ -47,15 +47,15 @@ class Report {
 /// Common view of a single transfer or a whole request (chain) for reports.
 class Src {
   final int? outletId;
-  final String outlet, name, state, scheduledDate, dateDone, receiptName, rootName;
+  final String outlet, name, state, scheduledDate, dateDone, receiptName, rootName, requestedBy;
   final int tripNo;
   final int? run;
   final List<Line> lines;
   Src(this.outletId, this.outlet, this.name, this.state, this.scheduledDate, this.lines,
-      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run});
+      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run, this.requestedBy = ''});
   factory Src.p(Picking p) => Src(p.outletId, p.outlet, p.name, stateLabel[p.state] ?? p.state, p.scheduledDate, p.lines,
-      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run);
-  factory Src.c(Chain c) => Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '');
+      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run, requestedBy: p.requestedBy);
+  factory Src.c(Chain c) => Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '', requestedBy: c.requestedBy);
 }
 
 const reportTypes = {
@@ -230,8 +230,9 @@ Report shopWise(List<Src> ps, String per, String company, {required bool issue})
       total = ['', 'TOTAL', '', _q(tr), _q(ti)];
     }
     final refs = picks.map((p) => '${p.name} (${p.state})').join(', ');
+    final by = picks.map((p) => p.requestedBy).where((n) => n.isNotEmpty).toSet().join(', ');
     sections.add(Section('SHOP: ${picks.first.outlet}', cols, rows,
-        total: total, meta: [('Ref', refs)], pageBreak: sections.isNotEmpty, cutAfter: true));
+        total: total, meta: [('Ref', refs), if (by.isNotEmpty) ('Requested by', by)], pageBreak: sections.isNotEmpty, cutAfter: true));
   }
   return Report(issue ? 'ISSUE REPORT - SHOP WISE' : 'REQUEST REPORT - SHOP WISE', [('Date', per)], sections, company: company);
 }
@@ -337,24 +338,26 @@ class IssueRow {
 }
 
 Report issueSheet(String outlet, String request, int tripNo, String scheduled, bool late, List<IssueRow> rows,
-    String company, {int? run}) {
+    String company, {int? run, String requestedBy = ''}) {
   const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5),
     Col('Req', right: true, width: 6), Col('Issued', right: true, width: 7)];
   final lines = [for (final r in rows) RRow([r.code, r.name + (r.extra ? ' (extra)' : ''), r.uom, _q(r.req), r.iss > 0 ? _q(r.iss) : '-'])];
   final total = ['', 'TOTAL (${rows.length} items)', '', _q(_sum(rows.map((r) => r.req))), _q(_sum(rows.map((r) => r.iss)))];
   final meta = [('Request', request), ('Trip', '$tripNo'), ('Required', fmtDt(scheduled, time: false) + (late ? '  LATE' : ''))];
   if (run != null) meta.add(('Vehicle run', '$run'));
+  if (requestedBy.isNotEmpty) meta.add(('Requested by', requestedBy));
   return Report('ISSUE SHEET', meta,
       [Section('SHOP: $outlet', cols, lines, total: total, cutAfter: true, signatures: ['Store keeper'])], company: company);
 }
 
 Report requestReview(String outlet, String required, String note, List<(Map<String, dynamic>, double)> lines, String company,
-    {bool late = false, String status = 'NOT YET SENT', String ref = ''}) {
+    {bool late = false, String status = 'NOT YET SENT', String ref = '', String requestedBy = ''}) {
   const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5), Col('Qty', right: true, width: 8)];
   final rows = [for (final (p, q) in lines) RRow([str(p['default_code']), str(p['name']), m2oName(p['uom_id']), _q(q)])];
   final total = ['', 'TOTAL (${rows.length} items)', '', _q(_sum(lines.map((l) => l.$2)))];
   final meta = [('Shop', outlet), ('Required', required + (late ? '   LATE ORDER' : '')), ('Status', status)];
   if (ref.isNotEmpty) meta.insert(0, ('Request', ref));
+  if (requestedBy.isNotEmpty) meta.add(('Requested by', requestedBy));
   if (note.isNotEmpty) meta.add(('Note', note));
   return Report('STOCK REQUEST', meta,
       [Section('', cols, rows, total: total, cutAfter: true, signatures: ['Requested by'])], company: company);

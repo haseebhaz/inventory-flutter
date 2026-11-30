@@ -64,7 +64,7 @@ class _SettingsPageState extends State<SettingsPage> {
   List<(int, String)> _locItems(List<String> usages) =>
       [for (final l in locs) if (usages.contains(l['usage'])) (l['id'] as int, str(l['complete_name']))];
 
-  Future<void> _save() async {
+  Future<void> _save({bool share = false}) async {
     c['company_name'] = company.text.trim();
     c['product_filter_label'] = flabel.text.trim();
     c['product_filter_field'] = ffield.text.trim();
@@ -88,6 +88,17 @@ class _SettingsPageState extends State<SettingsPage> {
       ..clear()
       ..addAll(c);
     await widget.app.cfg.save();
+    if (share) {
+      final ok = await run(context, () async {
+        await widget.app.service!.saveShared(widget.app.cfg.data);
+        return true;
+      }, title: 'Save for all devices');
+      if (ok == true) {
+        await widget.app.syncShared();
+        if (mounted) toast(context, 'Saved in Odoo - every device uses these settings at its next sign-in / start.');
+      }
+    }
+    widget.app.refresh();
     if (mounted) Navigator.pop(context);
   }
 
@@ -120,6 +131,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 ListView(padding: const EdgeInsets.all(16), children: [
                   _dd<String>('This device is', str(c['mode']), const [('store', 'Central store (all screens)'), ('outlet', 'Outlet / shop (request + receive)')],
                       (v) => setState(() => c['mode'] = v)),
+                  const SizedBox(height: 12),
+                  Panel(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      const Text('Company settings (everything below, except "This shop") are the same on every PC, phone and '
+                          'browser. They are kept in Odoo and loaded at sign-in.', style: TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
+                      Text(widget.app.sharedInfo, style: const TextStyle(color: Brand.muted)),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: () => _save(share: true),
+                          icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                          label: const Text('Save for all devices (Odoo administrator)'),
+                        ),
+                      ),
+                    ]),
+                  ),
                   const SizedBox(height: 12),
                   _dd<int>('Operation type (internal)', c['picking_type_id'] as int?,
                       [for (final p in ptypes) (p['id'] as int, str(p['display_name']))], (v) {

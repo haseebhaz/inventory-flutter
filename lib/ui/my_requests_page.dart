@@ -134,6 +134,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
                       Text('Required ${fmtDt(ch.scheduledDate, time: false)}'
                           '${ch.sentAt != null ? '  ·  sent ${fmtDt(ch.sentAt)}' : ''}'
                           '  ·  ${ch.lines.length} lines'
+                          '${ch.requestedBy.isNotEmpty ? '  ·  by ${ch.requestedBy}' : ''}'
                           '${ch.deliveries.isNotEmpty ? '  ·  delivered ${fmtQty(deliv)}' : ''}'
                           '${short > 0 ? '  ·  short ${fmtQty(short)}' : ''}',
                           style: const TextStyle(color: Brand.muted, fontSize: 12.5)),

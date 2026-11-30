@@ -1,9 +1,12 @@
 // Shared app state: settings, signed-in Odoo client, service.
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../core/config.dart';
 import '../core/odoo_client.dart';
 import '../core/services.dart';
+import '../core/util.dart';
 
 class AppState extends ChangeNotifier {
   final Config cfg;
@@ -20,10 +23,46 @@ class AppState extends ChangeNotifier {
   bool get isStore => cfg.isStore;
   int? get myOutlet => cfg['outlet_location_id'] as int?;
 
+  /// Where the company settings came from, for the Settings screen.
+  String sharedInfo = '';
+
   void setClient(OdooClient c) {
     client = c;
     service = Service(c, cfg);
     notifyListeners();
+    syncShared();
+  }
+
+  /// Load the company settings kept in Odoo and use them on this device (device-only choices stay).
+  Future<void> syncShared() async {
+    final s = service;
+    if (s == null) return;
+    try {
+      final j = await s.loadShared();
+      if (j == null) {
+        sharedInfo = 'Company settings are not saved in Odoo yet - this device uses its own.';
+        notifyListeners();
+        return;
+      }
+      final shared = Map<String, dynamic>.from(j['settings'] as Map);
+      var changed = false;
+      for (final k in sharedKeys) {
+        if (!shared.containsKey(k)) continue;
+        if (jsonEncode(cfg.data[k]) != jsonEncode(shared[k])) {
+          cfg.data[k] = shared[k];
+          changed = true;
+        }
+      }
+      sharedInfo = 'Company settings from Odoo, saved by ${j['saved_by'] ?? '?'} on ${fmtDt(str(j['saved_at']))}.';
+      if (changed) {
+        await cfg.save();
+        service = Service(client!, cfg);
+      }
+      notifyListeners();
+    } catch (e) {
+      sharedInfo = 'Could not read the company settings from Odoo ($e) - this device uses its own.';
+      notifyListeners();
+    }
   }
 
   /// Settings changed: new service (clears caches), rebuild screens.

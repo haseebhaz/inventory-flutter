@@ -9,6 +9,7 @@
 // 4. RECEIPT  (auto):  per trip, Transit -> Outlet, origin "SRR/<outlet>/<issue ref>/R<run>".
 // 5. RECEIVE  (outlet): validated when the shop accepts.
 // A request "chain" = the original transfer + its backorders = one outlet request.
+import 'dart:convert';
 import 'odoo_client.dart';
 import 'config.dart';
 import 'util.dart';
@@ -32,7 +33,12 @@ const rcvStateLabel = {
 
 const productFields = ['id', 'display_name', 'name', 'default_code', 'barcode', 'uom_id', 'categ_id', 'tracking', 'type'];
 const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_done', 'create_date', 'note',
-  'location_id', 'location_dest_id', 'create_uid', 'move_ids', 'backorder_id'];
+  'location_id', 'location_dest_id', 'create_uid', 'move_ids', 'backorder_id', 'partner_id'];
+
+/// Settings every device must share (kept once in Odoo); the rest stays per device.
+const sharedKeys = ['picking_type_id', 'store_location_id', 'transit_location_id', 'outlets', 'department_level',
+  'product_filter_label', 'product_filter_field', 'company_name', 'cutoff_time', 'vehicle_runs'];
+const sharedFileName = 'carawan_inventory_settings.json';
 
 class AppError implements Exception {
   final String message;
@@ -133,6 +139,8 @@ class Picking {
   String get dateDone => str(raw['date_done']);
   String get note => str(raw['note']).replaceAll(RegExp(r'<[^>]*>'), ' ').trim();
   String get origin => str(raw['origin']);
+  /// The transfer's Contact in Odoo = the user who made the request.
+  String get requestedBy => m2oName(raw['partner_id']);
 }
 
 /// One outlet request = original transfer + backorders.
@@ -153,6 +161,7 @@ class Chain {
   String get note => root.note;
   String? get sentAt => splitSent(root.origin).$2;
   String? get dateDone => deliveries.isEmpty ? null : deliveries.last.dateDone;
+  String get requestedBy => root.requestedBy;
 }
 
 class Service {
@@ -165,6 +174,57 @@ class Service {
   Map<int, int>? _uomDec;
 
   Service(this.c, this.cfg);
+
+  // ------------------------------------------------------------ signed-in user
+  Rec? _me;
+  Future<Rec> _user() async =>
+      _me ??= (await c.read('res.users', [c.uid ?? await c.authenticate()], ['name', 'partner_id', 'company_id'])).first;
+
+  /// The signed-in user's own contact (goes into the request's Contact field).
+  Future<int?> myPartnerId() async => m2oId((await _user())['partner_id']);
+  Future<String> myName() async => str((await _user())['name']);
+
+  // ------------------------------------------------------------ company settings kept in Odoo
+  // One small JSON file attached to the company in Odoo. Every user can read it; only an Odoo
+  // administrator (who may change the company) can save it.
+  Future<List<Rec>> _sharedFile() async {
+    final cid = m2oId((await _user())['company_id']);
+    return c.searchRead('ir.attachment',
+        [['res_model', '=', 'res.company'], ['res_id', '=', cid], ['name', '=', sharedFileName]],
+        ['id', 'datas'], limit: 1);
+  }
+
+  /// {'settings': {...}, 'saved_by': ..., 'saved_at': ...} or null when nothing was saved yet.
+  Future<Map<String, dynamic>?> loadShared() async {
+    final f = await _sharedFile();
+    if (f.isEmpty || f.first['datas'] is! String) return null;
+    final j = jsonDecode(utf8.decode(base64.decode(f.first['datas'] as String)));
+    return j is Map<String, dynamic> && j['settings'] is Map ? j : null;
+  }
+
+  Future<void> saveShared(Map<String, dynamic> all) async {
+    final payload = {
+      'settings': {for (final k in sharedKeys) k: all[k]},
+      'saved_by': await myName(),
+      'saved_at': nowUtc(),
+    };
+    final datas = base64.encode(utf8.encode(jsonEncode(payload)));
+    try {
+      final f = await _sharedFile();
+      if (f.isNotEmpty) {
+        await c.write('ir.attachment', [f.first['id'] as int], {'datas': datas});
+      } else {
+        final cid = m2oId((await _user())['company_id']);
+        await c.create('ir.attachment', {
+          'name': sharedFileName, 'res_model': 'res.company', 'res_id': cid,
+          'mimetype': 'application/json', 'datas': datas,
+        });
+      }
+    } on OdooError catch (e) {
+      throw AppError('Saved on this device only. Saving for all devices needs an Odoo administrator '
+          '(Settings rights).\n\nOdoo said: $e');
+    }
+  }
 
   // ------------------------------------------------------------ settings
   List<Map<String, dynamic>> outlets() => cfg.outlets;
@@ -373,7 +433,9 @@ class Service {
       if (pend != null) throw PendingRequestExists(pend);
     }
     final src = cfg['store_location_id'] as int, dest = cfg['transit_location_id'] as int;
+    final me = await myPartnerId();
     return c.create('stock.picking', {
+      if (me != null) 'partner_id': me, // Contact = who made the request
       'picking_type_id': cfg['picking_type_id'],
       'location_id': src,
       'location_dest_id': dest,

@@ -354,7 +354,10 @@ class _RequestPageState extends State<RequestPage> {
 
   Future<bool> _review(List<(P, double)> ls, bool late) async {
     final company = str(app.cfg['company_name']);
-    rp.Report build(String fmt) => rp.requestReview(s.outletName(outlet), fmtDate(reqDate), note.text.trim(), ls, company, late: late);
+    final by = await run(context, () => s.myName(), title: 'Review') ?? '';
+    if (!mounted) return false;
+    rp.Report build(String fmt) =>
+        rp.requestReview(s.outletName(outlet), fmtDate(reqDate), note.text.trim(), ls, company, late: late, requestedBy: by);
     return await showDialog<bool>(
             context: context,
             builder: (c) => AlertDialog(
