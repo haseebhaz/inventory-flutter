@@ -3,6 +3,7 @@
 // (Windows Credential Manager on PC, Android Keystore on phones) - never plain text.
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,6 +63,8 @@ class Config {
         _merge(d, Map<String, dynamic>.from(jsonDecode(raw) as Map));
       } catch (_) {}
     }
+    // Web app: Odoo is reached through the same address the page came from (the server passes /jsonrpc on).
+    if (kIsWeb) d['url'] = Uri.base.origin;
     return Config(d);
   }
 

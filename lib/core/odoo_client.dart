@@ -2,10 +2,9 @@
 // No server module needed: each user signs in with their own Odoo login / API key,
 // so Odoo's access rights apply.
 import 'dart:convert';
-import 'dart:io';
-
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
+
+import '../platform/native.dart' if (dart.library.js_interop) '../platform/native_web.dart' as native;
 
 class OdooError implements Exception {
   final String message;
@@ -27,12 +26,7 @@ class OdooClient {
   OdooClient(String url, this.db, this.login, this.password,
       {this.timeout = const Duration(seconds: 60), bool verifySsl = true})
       : url = url.trim().replaceAll(RegExp(r'/+$'), '') {
-    if (verifySsl) {
-      _http = http.Client();
-    } else {
-      final hc = HttpClient()..badCertificateCallback = (cert, host, port) => true;
-      _http = IOClient(hc);
-    }
+    _http = native.makeHttpClient(verifySsl);
   }
 
   Future<dynamic> _call(String service, String method, List args) async {

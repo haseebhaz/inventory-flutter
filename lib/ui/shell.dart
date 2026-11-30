@@ -1,6 +1,7 @@
 // Adaptive app shell: dark sidebar + header on PC / tablet, bottom tabs on phones.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../core/config.dart';
@@ -15,7 +16,7 @@ import 'reports_page.dart';
 import 'request_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
-import 'update_ui.dart';
+import 'update_ui.dart' if (dart.library.js_interop) 'update_ui_web.dart';
 
 class PageDef {
   final String title;
@@ -99,12 +100,13 @@ class _ShellState extends State<Shell> {
               _kv('This device', app.isStore ? 'Central store' : 'Outlet - ${app.service?.outletName(app.myOutlet) ?? ''}'),
             ]),
             actions: [
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(c);
-                    checkUpdates(context, manual: true);
-                  },
-                  child: const Text('Check for updates')),
+              if (!kIsWeb)
+                TextButton(
+                    onPressed: () {
+                      Navigator.pop(c);
+                      checkUpdates(context, manual: true);
+                    },
+                    child: const Text('Check for updates')),
               FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK')),
             ],
           ));

@@ -1,6 +1,6 @@
 // Shared widgets: error handling, quantity pop-up, product search, print chooser, tables.
 import 'dart:async';
-import 'dart:io';
+import '../platform/platform.dart' as plat;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -289,7 +289,7 @@ class _ProductPickerState extends State<_ProductPicker> {
                   },
                 ),
               ),
-              if (Platform.isAndroid)
+              if (plat.isAndroid)
                 IconButton(
                     icon: const Icon(Icons.qr_code_scanner),
                     onPressed: () async {

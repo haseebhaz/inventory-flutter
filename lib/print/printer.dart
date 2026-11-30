@@ -2,17 +2,16 @@
 //  Windows : A4 / 80mm through the printer's Windows driver (PDF), or ESC/POS RAW bytes to a
 //            Windows printer queue (USB thermal, or a Bluetooth printer added on its COM port).
 //  Android : 80mm Bluetooth thermal (ESC/POS text or image), A4 / PDF via Android's print screen.
-import 'dart:ffi';
-import 'dart:io';
+//  Web     : the browser's print window (A4 and 80mm through the printer's Windows driver), PDF download.
 import 'dart:typed_data';
 
-import 'package:ffi/ffi.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import 'package:printing/printing.dart';
-import 'package:win32/win32.dart';
 
+import '../platform/native.dart' if (dart.library.js_interop) '../platform/native_web.dart' as native;
+import '../platform/platform.dart' as plat;
 import 'render.dart';
 import 'reports.dart';
 
@@ -23,8 +22,9 @@ class PrintError implements Exception {
   String toString() => message;
 }
 
-bool get isWindows => Platform.isWindows;
-bool get isAndroid => Platform.isAndroid;
+bool get isWindows => plat.isWindows;
+bool get isAndroid => plat.isAndroid;
+bool get isWeb => plat.isWeb;
 
 /// Installed Windows printers (empty on Android).
 Future<List<String>> windowsPrinters() async {
@@ -60,6 +60,12 @@ Future<Uint8List> escposBytes(Report r, Map<String, dynamic> pc) async {
 /// Thermal 80mm with the method chosen in Printer settings.
 Future<void> printThermal(Report r, Map<String, dynamic> pc) async {
   final method = '${pc['thermal_method'] ?? (isAndroid ? 'bluetooth' : 'windows')}';
+  if (isWeb) {
+    // Browser: the 80mm PDF goes to the print window; choose the thermal printer there.
+    final pdf = await pdfRoll(r, paperMm: (pc['paper_mm'] as num?)?.toDouble() ?? 80);
+    await Printing.layoutPdf(onLayout: (_) async => pdf, name: r.title);
+    return;
+  }
   if (isAndroid || method == 'bluetooth') {
     final addr = '${pc['bt_address'] ?? ''}';
     if (addr.isEmpty) throw PrintError('Choose the Bluetooth printer in Printer settings first.');
@@ -69,7 +75,8 @@ Future<void> printThermal(Report r, Map<String, dynamic> pc) async {
   final name = '${pc['thermal_printer'] ?? ''}';
   if (name.isEmpty) throw PrintError('Choose the thermal printer in Settings > Printers.');
   if (method == 'raw') {
-    sendRawWindows(name, await escposBytes(r, pc));
+    final err = native.sendRawWindows(name, await escposBytes(r, pc));
+    if (err != null) throw PrintError(err);
     return;
   }
   final pdf = await pdfRoll(r, paperMm: (pc['paper_mm'] as num?)?.toDouble() ?? 80);
@@ -93,10 +100,10 @@ Future<void> printA4(Report r, Map<String, dynamic> pc) async {
 Future<String?> savePdf(Report r, {required bool a4, Map<String, dynamic>? pc}) async {
   final pdf = a4 ? await pdfA4(r) : await pdfRoll(r, paperMm: (pc?['paper_mm'] as num?)?.toDouble() ?? 80);
   final fname = '${r.title.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.pdf';
-  if (isWindows) {
+  if (isWindows && !isWeb) {
     final loc = await getSaveLocation(suggestedName: fname, acceptedTypeGroups: [const XTypeGroup(label: 'PDF', extensions: ['pdf'])]);
     if (loc == null) return null;
-    await File(loc.path).writeAsBytes(pdf);
+    await native.writeFileBytes(loc.path, pdf);
     return loc.path;
   }
   await Printing.sharePdf(bytes: pdf, filename: fname);
@@ -118,34 +125,4 @@ Future<void> sendBluetooth(String address, Uint8List data) async {
     if (!ok) throw PrintError('The Bluetooth printer stopped receiving data.');
     await Future.delayed(const Duration(milliseconds: 20));
   }
-}
-
-// --------------------------------------------------------- Windows RAW queue
-/// ESC/POS bytes straight to a Windows printer queue (no driver rendering).
-void sendRawWindows(String printerName, Uint8List data) {
-  if (!isWindows) throw PrintError('RAW printing is only available on Windows.');
-  using((Arena arena) {
-    final phPrinter = arena<HANDLE>();
-    final pName = printerName.toNativeUtf16(allocator: arena);
-    if (OpenPrinter(pName, phPrinter, nullptr) == 0) {
-      throw PrintError('Cannot open printer "$printerName".');
-    }
-    final h = phPrinter.value;
-    try {
-      final doc = arena<DOC_INFO_1>()
-        ..ref.pDocName = 'Inventory'.toNativeUtf16(allocator: arena)
-        ..ref.pOutputFile = nullptr
-        ..ref.pDatatype = 'RAW'.toNativeUtf16(allocator: arena);
-      if (StartDocPrinter(h, 1, doc.cast()) == 0) throw PrintError('The printer refused the job.');
-      StartPagePrinter(h);
-      final buf = arena<Uint8>(data.length);
-      buf.asTypedList(data.length).setAll(0, data);
-      final written = arena<DWORD>();
-      WritePrinter(h, buf.cast(), data.length, written);
-      EndPagePrinter(h);
-      EndDocPrinter(h);
-    } finally {
-      ClosePrinter(h);
-    }
-  });
 }

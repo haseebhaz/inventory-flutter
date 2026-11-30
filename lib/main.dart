@@ -1,4 +1,5 @@
 // Inventory - stock requests on Odoo 18 Community (Windows + Android, one codebase).
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'core/config.dart';
@@ -53,13 +54,14 @@ class _LoginPageState extends State<LoginPage> {
   late final db = TextEditingController(text: str(widget.app.cfg['db']));
   late final login = TextEditingController(text: str(widget.app.cfg['login']));
   final pw = TextEditingController();
-  late bool remember = widget.app.cfg['remember_password'] != false;
+  // In a browser, staying signed in is off by default (shared PCs); the Windows / Android apps keep it on.
+  late bool remember = kIsWeb ? false : widget.app.cfg['remember_password'] != false;
   late bool verify = widget.app.cfg['verify_ssl'] != false;
   bool hide = true;
 
   Future<void> _signIn() async {
     final cfg = widget.app.cfg;
-    cfg['url'] = url.text.trim().replaceAll(RegExp(r'/+$'), '');
+    cfg['url'] = kIsWeb ? Uri.base.origin : url.text.trim().replaceAll(RegExp(r'/+$'), '');
     cfg['db'] = db.text.trim();
     cfg['login'] = login.text.trim();
     cfg['remember_password'] = remember;
@@ -94,8 +96,10 @@ class _LoginPageState extends State<LoginPage> {
                     Padding(
                         padding: const EdgeInsets.only(bottom: 10),
                         child: Text(widget.message!, style: const TextStyle(color: Brand.red))),
-                  TextField(controller: url, decoration: const InputDecoration(labelText: 'Odoo URL (https://…)'), keyboardType: TextInputType.url),
-                  const SizedBox(height: 10),
+                  if (!kIsWeb) ...[
+                    TextField(controller: url, decoration: const InputDecoration(labelText: 'Odoo URL (https://…)'), keyboardType: TextInputType.url),
+                    const SizedBox(height: 10),
+                  ],
                   TextField(controller: db, decoration: const InputDecoration(labelText: 'Database')),
                   const SizedBox(height: 10),
                   TextField(controller: login, decoration: const InputDecoration(labelText: 'User (email)'), keyboardType: TextInputType.emailAddress),
@@ -112,12 +116,15 @@ class _LoginPageState extends State<LoginPage> {
                       contentPadding: EdgeInsets.zero,
                       value: remember,
                       onChanged: (v) => setState(() => remember = v ?? true),
-                      title: const Text('Stay signed in on this device (kept encrypted)')),
-                  CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: verify,
-                      onChanged: (v) => setState(() => verify = v ?? true),
-                      title: const Text('Verify SSL certificate')),
+                      title: Text(kIsWeb
+                          ? 'Stay signed in in this browser (only on your own PC)'
+                          : 'Stay signed in on this device (kept encrypted)')),
+                  if (!kIsWeb)
+                    CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: verify,
+                        onChanged: (v) => setState(() => verify = v ?? true),
+                        title: const Text('Verify SSL certificate')),
                   const SizedBox(height: 8),
                   FilledButton(onPressed: _signIn, child: const Text('Sign in')),
                   const SizedBox(height: 10),

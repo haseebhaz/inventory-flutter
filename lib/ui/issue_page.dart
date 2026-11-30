@@ -1,6 +1,6 @@
 // Store ISSUE screen: NEW / To Do requests -> scan / type issued qty -> validate one trip
 // (keep balance for next trip or close short) -> delivery slip for the driver.
-import 'dart:io';
+import '../platform/platform.dart' as plat;
 
 import 'package:flutter/material.dart';
 
@@ -349,7 +349,7 @@ class _IssuePageState extends State<IssuePage> {
             onSubmitted: (_) => scanEntered(),
           ),
         ),
-        if (Platform.isAndroid)
+        if (plat.isAndroid)
           IconButton(
               icon: const Icon(Icons.qr_code_scanner),
               onPressed: () async {

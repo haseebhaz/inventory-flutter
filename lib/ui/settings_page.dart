@@ -226,6 +226,12 @@ class _SettingsPageState extends State<SettingsPage> {
                       onChanged: (v) => setState(() => c['text_scale'] = v)),
                 ]),
                 ListView(padding: const EdgeInsets.all(16), children: [
+                  if (prn.isWeb)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 12),
+                      child: Text('Web app: every print opens the browser\'s print window. Choose the A4 or the 80mm thermal printer there '
+                          '(the thermal printer must be installed in Windows). For direct / RAW 80mm printing use the Windows app.'),
+                    ),
                   if (prn.isWindows) ...[
                     _dd<String>('A4 printer', str(pc['a4_printer']), [('', '(ask each time)'), for (final p in printers) (p, p)],
                         (v) => setState(() => pc['a4_printer'] = v ?? '')),

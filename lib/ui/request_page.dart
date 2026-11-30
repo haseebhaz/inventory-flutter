@@ -415,10 +415,15 @@ class _RequestPageState extends State<RequestPage> {
   }
 
   Future<void> _favExport() async {
-    final loc = await getSaveLocation(suggestedName: 'favourites.json');
-    if (loc == null) return;
-    await XFile.fromData(Uint8List.fromList((await Favourites.exportJson(outlet!)).codeUnits), mimeType: 'application/json')
-        .saveTo(loc.path);
+    final data = XFile.fromData(Uint8List.fromList((await Favourites.exportJson(outlet!)).codeUnits),
+        mimeType: 'application/json', name: 'favourites.json');
+    if (prn.isWeb) {
+      await data.saveTo('favourites.json'); // browser download
+    } else {
+      final loc = await getSaveLocation(suggestedName: 'favourites.json');
+      if (loc == null) return;
+      await data.saveTo(loc.path);
+    }
     if (mounted) toast(context, 'Exported');
   }
 

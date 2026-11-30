@@ -81,14 +81,33 @@ jobs:
             Inventory_Windows_v*.zip
             Inventory_Setup_v*.exe
 
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Version
+        run: echo "APPVER=$(cat version.txt).${{ github.run_number }}" >> $GITHUB_ENV
+      - run: bash tool/prepare.sh
+      - run: flutter pub get
+      - name: Build web
+        run: flutter build web --release --pwa-strategy=none --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC"
+      - uses: actions/upload-artifact@v4
+        with: { name: "Inventory-web-v${{ env.APPVER }}", path: build/web }
+
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [android, windows]
+    needs: [android, windows, web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { path: dist, merge-multiple: true, pattern: "Inventory-android-*" }
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true, pattern: "Inventory-windows-*" }
+      - uses: actions/download-artifact@v4
+        with: { path: webapp, pattern: "Inventory-web-*", merge-multiple: true }
       - name: Write signed update manifests
         env:
           UPDATE_SIGN_KEY: ${{ secrets.UPDATE_SIGN_KEY }}
@@ -139,4 +158,6 @@ jobs:
           rsync -e "$SSH" out/windows/latest.json $H:windows/
           rsync -e "$SSH" out/android/latest.json $H:android/
           rsync -e "$SSH" out/index.html $H:
+          # the web app (inventory.carawan.org): whole folder, old files removed
+          rsync -r --delete -e "$SSH" webapp/ $H:web/
           rm -f /tmp/key

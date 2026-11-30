@@ -1,0 +1,52 @@
+// Windows / Android only: things a browser cannot do. The web build uses native_web.dart instead.
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
+import 'package:win32/win32.dart';
+
+/// HTTP client; [verifySsl] false accepts a self-signed Odoo certificate.
+http.Client makeHttpClient(bool verifySsl) {
+  if (verifySsl) return http.Client();
+  final hc = HttpClient()..badCertificateCallback = (cert, host, port) => true;
+  return IOClient(hc);
+}
+
+Future<void> writeFileBytes(String path, Uint8List bytes) => File(path).writeAsBytes(bytes);
+
+/// ESC/POS bytes straight to a Windows printer queue (no driver rendering). Returns an error text or null.
+String? sendRawWindows(String printerName, Uint8List data) {
+  String? err;
+  using((Arena arena) {
+    final phPrinter = arena<HANDLE>();
+    final pName = printerName.toNativeUtf16(allocator: arena);
+    if (OpenPrinter(pName, phPrinter, nullptr) == 0) {
+      err = 'Cannot open printer "$printerName".';
+      return;
+    }
+    final h = phPrinter.value;
+    try {
+      final doc = arena<DOC_INFO_1>()
+        ..ref.pDocName = 'Inventory'.toNativeUtf16(allocator: arena)
+        ..ref.pOutputFile = nullptr
+        ..ref.pDatatype = 'RAW'.toNativeUtf16(allocator: arena);
+      if (StartDocPrinter(h, 1, doc.cast()) == 0) {
+        err = 'The printer refused the job.';
+        return;
+      }
+      StartPagePrinter(h);
+      final buf = arena<Uint8>(data.length);
+      buf.asTypedList(data.length).setAll(0, data);
+      final written = arena<DWORD>();
+      WritePrinter(h, buf.cast(), data.length, written);
+      EndPagePrinter(h);
+      EndDocPrinter(h);
+    } finally {
+      ClosePrinter(h);
+    }
+  });
+  return err;
+}
