@@ -31,7 +31,7 @@ class _ProductionPageState extends State<ProductionPage> {
     if (r == null || !mounted) return;
     setState(() {
       pending = r.where((p) => p.state == 'draft' && p.sent).toList();
-      data = r.where((p) => p.state != 'draft').toList();
+      data = r.where((p) => p.state != 'draft' && !p.awaitingShop).toList();
       depts = {for (final p in data) for (final l in p.lines) l.department};
       chosen = {...depts};
     });

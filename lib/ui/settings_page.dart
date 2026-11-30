@@ -22,6 +22,15 @@ class _SettingsPageState extends State<SettingsPage> {
   List<String> printers = [];
   List<(String, String)> bt = [];
   late final Map<int, String> chosen = {for (final o in widget.app.cfg.outlets) o['location_id'] as int: str(o['name'])};
+  late final Map<int, int?> otype = {for (final o in widget.app.cfg.outlets) o['location_id'] as int: o['picking_type_id'] as int?};
+  bool get direct => c['flow'] == 'direct';
+
+  /// The shop's own request type: one that delivers into this shop, preferring a name with "Req".
+  int? _guessType(int loc) {
+    final into = ptypes.where((p) => m2oId(p['default_location_dest_id']) == loc).toList();
+    final req = into.where((p) => str(p['display_name']).toLowerCase().contains('req')).toList();
+    return (req.isNotEmpty ? req : into).firstOrNull?['id'] as int?;
+  }
   late final company = TextEditingController(text: str(c['company_name']));
   late final flabel = TextEditingController(text: str(c['product_filter_label']));
   late final ffield = TextEditingController(text: str(c['product_filter_field']));
@@ -69,15 +78,23 @@ class _SettingsPageState extends State<SettingsPage> {
     c['product_filter_label'] = flabel.text.trim();
     c['product_filter_field'] = ffield.text.trim();
     c['cutoff_time'] = RegExp(r'^\d{1,2}:\d\d$').hasMatch(cutoff.text.trim()) ? cutoff.text.trim() : '21:00';
-    c['outlets'] = [for (final e in chosen.entries) {'location_id': e.key, 'name': e.value}];
+    c['outlets'] = [
+      for (final e in chosen.entries) {'location_id': e.key, 'name': e.value, if (otype[e.key] != null) 'picking_type_id': otype[e.key]}
+    ];
     c['print'] = pc;
     final missing = <String>[];
-    if (c['picking_type_id'] == null) missing.add('operation type');
-    if (c['store_location_id'] == null) missing.add('store location');
-    if (c['transit_location_id'] == null) missing.add('transit location');
+    if (direct) {
+      for (final e in chosen.entries) {
+        if (otype[e.key] == null) missing.add('the request operation type of ${e.value}');
+      }
+    } else {
+      if (c['picking_type_id'] == null) missing.add('operation type');
+      if (c['store_location_id'] == null) missing.add('store location');
+      if (c['transit_location_id'] == null) missing.add('transit location');
+      if (c['store_location_id'] != null && c['store_location_id'] == c['transit_location_id']) missing.add('transit must differ from the store');
+    }
     if (chosen.isEmpty) missing.add('at least one outlet');
     if (c['mode'] == 'outlet' && !chosen.containsKey(c['outlet_location_id'])) missing.add("'This shop' must be one of the ticked outlets");
-    if (c['store_location_id'] != null && c['store_location_id'] == c['transit_location_id']) missing.add('transit must differ from the store');
     final names = chosen.values.toList();
     if (names.toSet().length != names.length) missing.add('each outlet needs its own name');
     if (missing.isNotEmpty) {
@@ -104,7 +121,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final blocked = {c['store_location_id'], c['transit_location_id']};
+    final blocked = direct ? <dynamic>{} : {c['store_location_id'], c['transit_location_id']};
     return DefaultTabController(
       length: 2,
       child: Scaffold(
@@ -150,8 +167,21 @@ class _SettingsPageState extends State<SettingsPage> {
                     ]),
                   ),
                   const SizedBox(height: 12),
+                  _dd<String>('How goods reach the shops', direct ? 'direct' : 'store', const [
+                    ('direct', 'Production -> shop (each shop\'s own request type; the shop validates)'),
+                    ('store', 'Central store -> transit -> shop (store stock is tracked)'),
+                  ], (v) => setState(() {
+                        c['flow'] = v;
+                        if (v == 'direct') {
+                          for (final id in chosen.keys) {
+                            otype[id] ??= _guessType(id);
+                          }
+                        }
+                      })),
+                  if (!direct) ...[
+                  const SizedBox(height: 12),
                   _dd<int>('Operation type (internal)', c['picking_type_id'] as int?,
-                      [for (final p in ptypes) (p['id'] as int, str(p['display_name']))], (v) {
+                      [for (final p in ptypes) if (p['code'] == 'internal') (p['id'] as int, str(p['display_name']))], (v) {
                     setState(() {
                       c['picking_type_id'] = v;
                       final p = ptypes.firstWhere((e) => e['id'] == v);
@@ -169,6 +199,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         padding: EdgeInsets.only(top: 4),
                         child: Text("No Transit-type location in Odoo. Create one: Inventory > Configuration > Locations > New, "
                             "e.g. 'Vehicle Transit', Location Type = Transit Location.", style: TextStyle(color: Brand.red))),
+                  ],
                   const SizedBox(height: 16),
                   const Text('Outlets - tick each shop. Tap the name to rename how it prints.',
                       style: TextStyle(fontWeight: FontWeight.w600)),
@@ -180,7 +211,15 @@ class _SettingsPageState extends State<SettingsPage> {
                         dense: true,
                         enabled: !blocked.contains(l['id']),
                         value: chosen.containsKey(l['id']) && !blocked.contains(l['id']),
-                        onChanged: (v) => setState(() => v == true ? chosen[l['id'] as int] = _friendly(l) : chosen.remove(l['id'])),
+                        onChanged: (v) => setState(() {
+                          final id = l['id'] as int;
+                          if (v == true) {
+                            chosen[id] = _friendly(l);
+                            otype[id] ??= _guessType(id);
+                          } else {
+                            chosen.remove(id);
+                          }
+                        }),
                         title: InkWell(
                           onTap: !chosen.containsKey(l['id'])
                               ? null
@@ -197,8 +236,21 @@ class _SettingsPageState extends State<SettingsPage> {
                                 },
                           child: Text(chosen[l['id']] ?? _friendly(l)),
                         ),
-                        subtitle: Text(str(l['complete_name']) +
-                            (l['id'] == c['store_location_id'] ? '   (central store)' : l['id'] == c['transit_location_id'] ? '   (transit)' : '')),
+                        subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(str(l['complete_name']) +
+                              (direct ? '' : l['id'] == c['store_location_id'] ? '   (central store)' : l['id'] == c['transit_location_id'] ? '   (transit)' : '')),
+                          if (direct && chosen.containsKey(l['id']))
+                            DropdownButton<int>(
+                              isExpanded: true,
+                              hint: const Text('Choose this shop\'s request operation type', style: TextStyle(color: Brand.red)),
+                              value: ptypes.any((p) => p['id'] == otype[l['id']]) ? otype[l['id']] : null,
+                              items: [
+                                for (final p in ptypes)
+                                  DropdownMenuItem(value: p['id'] as int, child: Text(str(p['display_name']), overflow: TextOverflow.ellipsis)),
+                              ],
+                              onChanged: (v) => setState(() => otype[l['id'] as int] = v),
+                            ),
+                        ]),
                       ),
                   const SizedBox(height: 12),
                   if (c['mode'] == 'outlet') ...[

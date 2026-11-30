@@ -36,7 +36,7 @@ const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_don
   'location_id', 'location_dest_id', 'create_uid', 'move_ids', 'backorder_id', 'partner_id'];
 
 /// Settings every device must share (kept once in Odoo); the rest stays per device.
-const sharedKeys = ['picking_type_id', 'store_location_id', 'transit_location_id', 'outlets', 'department_level',
+const sharedKeys = ['flow', 'picking_type_id', 'store_location_id', 'transit_location_id', 'outlets', 'department_level',
   'product_filter_label', 'product_filter_field', 'company_name', 'cutoff_time', 'vehicle_runs'];
 const sharedFileName = 'carawan_inventory_settings.json';
 
@@ -56,14 +56,24 @@ class PendingRequestExists extends AppError {
 
 typedef Rec = Map<String, dynamic>;
 
-final _sentRe = RegExp(r'\|SENT@(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$');
+final _sentRe = RegExp(r'\|SENT@(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)');
+final _issRe = RegExp(r'\|ISSUED@(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)');
+final _runRe = RegExp(r'\|RUN=(\d+)');
 
-/// ('SR/12/Shop A', '2026-11-29 16:05:00') or (origin, null)
+/// ('SR/12/Shop A', '2026-11-29 16:05:00') or (origin, null). Markers after '|' are not part of the base.
 (String, String?) splitSent(dynamic origin) {
   final o = str(origin);
-  final m = _sentRe.firstMatch(o);
-  return m == null ? (o, null) : (o.substring(0, m.start), m.group(1));
+  final base = o.split('|').first;
+  return (base, _sentRe.firstMatch(o)?.group(1));
 }
+
+// Direct flow (Production -> shop): the store's issue is written on the request itself, and the
+// shop's Accept validates it. Markers: |ISSUED@<utc>|RUN=<n>|BAL=keep|close
+String? issuedAtOf(dynamic origin) => _issRe.firstMatch(str(origin))?.group(1);
+int? issuedRunOf(dynamic origin) => int.tryParse(_runRe.firstMatch(str(origin))?.group(1) ?? '');
+bool keepBalanceOf(dynamic origin) => !str(origin).contains('|BAL=close');
+String stripIssue(dynamic origin) =>
+    str(origin).replaceAll(_issRe, '').replaceAll(_runRe, '').replaceAll(RegExp(r'\|BAL=(keep|close)'), '');
 
 /// 'SR/12/Shop A' -> (12, 'Shop A', null); 'SRR/12/WH/INT/00005/R2' -> (12, 'WH/INT/00005', 2)
 (int?, String, int?) parseOrigin(dynamic origin) {
@@ -141,6 +151,9 @@ class Picking {
   String get origin => str(raw['origin']);
   /// The transfer's Contact in Odoo = the user who made the request.
   String get requestedBy => m2oName(raw['partner_id']);
+  /// Direct flow: issued by the store, waiting for the shop to accept.
+  String? get issuedAt => issuedAtOf(raw['origin']);
+  bool get awaitingShop => issuedAt != null && openStates.contains(state);
 }
 
 /// One outlet request = original transfer + backorders.
@@ -227,7 +240,8 @@ class Service {
   }
 
   // ------------------------------------------------------------ settings
-  List<Map<String, dynamic>> outlets() => cfg.outlets;
+  List<Map<String, dynamic>> outlets() =>
+      _visible == null ? cfg.outlets : [for (final o in cfg.outlets) if (_visible!.contains(o['location_id'])) o];
 
   String outletName(int? locId) {
     for (final o in outlets()) {
@@ -236,19 +250,77 @@ class Service {
     return 'Location $locId';
   }
 
+  /// 'direct' = Production -> shop (each shop's own request operation type, the shop validates);
+  /// otherwise central store -> transit -> shop.
+  bool get direct => cfg['flow'] == 'direct';
+
+  int? typeOf(int? outletId) {
+    for (final o in outlets()) {
+      if (o['location_id'] == outletId) return o['picking_type_id'] as int?;
+    }
+    return null;
+  }
+
+  List<int> get _outletTypes => [for (final o in outlets()) if (o['picking_type_id'] is int) o['picking_type_id'] as int];
+
+  /// The outlet of a transfer: from the app's origin, or (direct flow) from where it goes.
+  int? outletOf(Picking p) {
+    final oid = parseOrigin(p.origin).$1;
+    if (oid != null || !direct) return oid;
+    final dest = m2oId(p.raw['location_dest_id']);
+    return outlets().any((o) => o['location_id'] == dest) ? dest : null;
+  }
+
   void checkSetup() {
+    if (outlets().isEmpty) throw AppError('No outlets configured. Add outlets in Settings.');
+    if (direct) {
+      if (_outletTypes.length != outlets().length) {
+        throw AppError("Settings incomplete: choose each shop's request operation type in Settings.");
+      }
+      return;
+    }
     if (cfg['picking_type_id'] == null || cfg['store_location_id'] == null || cfg['transit_location_id'] == null) {
       throw AppError('Settings incomplete: choose Operation type, Store location and Transit location in Settings.');
     }
-    if (outlets().isEmpty) throw AppError('No outlets configured. Add outlets in Settings.');
+  }
+
+  /// Requests of one shop.
+  List _outletDom(int outletId) =>
+      direct ? [['picking_type_id', '=', typeOf(outletId)]] : [['origin', '=like', '$reqPrefix$outletId/%']];
+
+  /// (operation type, from, to) for a new request of this shop.
+  Future<(int, int, int)> _route(int outletId) async {
+    if (!direct) return (cfg['picking_type_id'] as int, cfg['store_location_id'] as int, cfg['transit_location_id'] as int);
+    final t = typeOf(outletId);
+    if (t == null) throw AppError("No request operation type is set for ${outletName(outletId)} in Settings.");
+    final r = (await c.read('stock.picking.type', [t], ['default_location_src_id'])).first;
+    final src = m2oId(r['default_location_src_id']);
+    if (src == null) throw AppError('The operation type of ${outletName(outletId)} has no default source location in Odoo.');
+    return (t, src, outletId);
+  }
+
+  /// Shops whose requests this Odoo user may see (Odoo's own access rules decide).
+  Set<int>? _visible;
+  Future<void> loadAccess() async {
+    try {
+      if (direct) {
+        final ok = (await c.searchRead('stock.picking.type', [['id', 'in', _outletTypes]], ['id'])).map((r) => r['id']).toSet();
+        _visible = {for (final o in cfg.outlets) if (ok.contains(o['picking_type_id'])) o['location_id'] as int};
+      } else {
+        final ids = [for (final o in cfg.outlets) o['location_id'] as int];
+        _visible = (await c.searchRead('stock.location', [['id', 'in', ids]], ['id'])).map((r) => r['id'] as int).toSet();
+      }
+    } catch (_) {
+      _visible = null;
+    }
   }
 
   Future<List<Rec>> listLocations() => c.searchRead(
       'stock.location', [['usage', 'in', ['internal', 'transit']]], ['id', 'complete_name', 'usage', 'warehouse_id'],
       order: 'complete_name');
 
-  Future<List<Rec>> listPickingTypes() => c.searchRead('stock.picking.type', [['code', '=', 'internal']],
-      ['id', 'display_name', 'warehouse_id', 'default_location_src_id', 'default_location_dest_id']);
+  Future<List<Rec>> listPickingTypes() => c.searchRead('stock.picking.type', [],
+      ['id', 'display_name', 'code', 'warehouse_id', 'default_location_src_id', 'default_location_dest_id']);
 
   // ------------------------------------------------------- product filter
   /// Technical name of the 'Shop Product' boolean (auto-detected by its label).
@@ -405,6 +477,8 @@ class Service {
 
   List _reqDomain() {
     checkSetup();
+    // Direct flow: every transfer of the shops' request operation types, also the ones made in Odoo.
+    if (direct) return [['picking_type_id', 'in', _outletTypes]];
     return [
       ['picking_type_id', '=', cfg['picking_type_id']],
       ['origin', '=like', '$reqPrefix%'],
@@ -418,7 +492,7 @@ class Service {
       ..._reqDomain(),
       ['backorder_id', '=', false],
       ['state', '=', 'draft'],
-      ['origin', '=like', '$reqPrefix$outletId/%'],
+      ..._outletDom(outletId),
     ], ['id', 'name', 'origin', 'scheduled_date'], order: 'id desc', limit: 1);
     return res.isEmpty ? null : res.first;
   }
@@ -432,11 +506,11 @@ class Service {
       final pend = await pendingRequest(outletId);
       if (pend != null) throw PendingRequestExists(pend);
     }
-    final src = cfg['store_location_id'] as int, dest = cfg['transit_location_id'] as int;
+    final (ptype, src, dest) = await _route(outletId);
     final me = await myPartnerId();
     return c.create('stock.picking', {
       if (me != null) 'partner_id': me, // Contact = who made the request
-      'picking_type_id': cfg['picking_type_id'],
+      'picking_type_id': ptype,
       'location_id': src,
       'location_dest_id': dest,
       'origin': '$reqPrefix$outletId/${outletName(outletId)}${submit ? '|SENT@${nowUtc()}' : ''}',
@@ -449,12 +523,12 @@ class Service {
   Future<void> updateDraftRequest(int pickingId, String scheduledUtc, String note, List<(Rec, double)> lines,
       {required bool submit}) async {
     _checkLines(lines);
-    final pk = (await c.read('stock.picking', [pickingId], ['state', 'move_ids', 'origin'])).first;
+    final pk = (await c.read('stock.picking', [pickingId], ['state', 'move_ids', 'origin', 'location_id', 'location_dest_id'])).first;
     if (pk['state'] != 'draft') {
       throw AppError("The store has already accepted this request (Mark as To Do), so it can't be changed any "
           'more. Call the store, or send a new request for extra items.');
     }
-    final src = cfg['store_location_id'] as int, dest = cfg['transit_location_id'] as int;
+    final src = m2oId(pk['location_id'])!, dest = m2oId(pk['location_dest_id'])!;
     final cmds = <List>[
       for (final mid in (pk['move_ids'] as List)) [2, mid],
       for (final (p, q) in lines) [0, 0, _moveVals(p, q, src, dest)],
@@ -473,7 +547,9 @@ class Service {
     var done = 0;
     for (final pk in await c.read('stock.picking', ids, ['state', 'origin'])) {
       if (pk['state'] != 'draft') continue;
-      if (splitSent(pk['origin']).$2 == null) throw AppError('This request was not sent by the outlet yet (still a draft).');
+      // App requests must be sent first; requests made in Odoo itself (direct flow) can be accepted as they are.
+      final fromApp = str(pk['origin']).startsWith(reqPrefix);
+      if (fromApp && splitSent(pk['origin']).$2 == null) throw AppError('This request was not sent by the outlet yet (still a draft).');
       await c.execute('stock.picking', 'action_confirm', [[pk['id']]]);
       done++;
     }
@@ -483,6 +559,7 @@ class Service {
   /// Outlet cancel: only while nothing has been delivered yet.
   Future<void> cancelRequest(Chain ch) async {
     if (ch.deliveries.isNotEmpty) throw AppError('Part of this request is already delivered. Ask the store to close the balance.');
+    if (ch.members.any((p) => p.awaitingShop)) throw AppError('The store has already sent this request. Accept it in Receiving, or call the store.');
     if (ch.open == null && ch.state != stDraft && ch.state != stSent) throw AppError('This request is already closed or cancelled.');
     await c.execute('stock.picking', 'action_cancel', [[ch.open?.id ?? ch.id]]);
   }
@@ -491,6 +568,9 @@ class Service {
   Future<void> closeBalance(int pickingId) async {
     final pk = (await c.read('stock.picking', [pickingId], ['state'])).first;
     if (!openStates.contains(pk['state'])) throw AppError('Only an open balance can be closed.');
+    if (issuedAtOf((await c.read('stock.picking', [pickingId], ['origin'])).first['origin']) != null) {
+      throw AppError('This trip is already on the way to the shop. The shop accepts it first.');
+    }
     await c.execute('stock.picking', 'action_cancel', [[pickingId]]);
   }
 
@@ -498,7 +578,14 @@ class Service {
   Future<List<Picking>> _pickings(List domain, {String order = 'scheduled_date asc, id asc'}) async =>
       (await c.searchRead('stock.picking', domain, pickFields, order: order)).map(Picking.new).toList();
 
-  static (double, double) _reqIss(String state, List<Rec> moves) {
+  static (double, double) _reqIss(String state, List<Rec> moves, {bool issuedOpen = false}) {
+    if (issuedOpen) {
+      final live = moves.where((m) => m['state'] != 'cancel');
+      return (
+        live.fold(0.0, (a, m) => a + numOf(m['product_uom_qty'])),
+        live.where((m) => m['picked'] == true).fold(0.0, (a, m) => a + numOf(m['quantity'])),
+      );
+    }
     if (state == 'done') {
       return (
         moves.fold(0.0, (a, m) => a + numOf(m['product_uom_qty'])),
@@ -527,10 +614,11 @@ class Service {
       byPick.putIfAbsent(m2oId(m['picking_id'])!, () => []).add(m);
     }
     for (final p in pickings) {
-      final (oid, ref, run) = parseOrigin(p.origin);
+      final (_, ref, run) = parseOrigin(p.origin);
+      final oid = outletOf(p);
       p.outletId = oid;
       p.ref = ref;
-      p.run = run;
+      p.run = run ?? issuedRunOf(p.origin);
       p.outlet = oid != null ? outletName(oid) : '';
       final agg = <int, Line>{};
       for (final m in byPick[p.id] ?? <Rec>[]) {
@@ -542,7 +630,7 @@ class Service {
         ln.moves.add(m);
       }
       for (final ln in agg.values) {
-        final (r, i) = _reqIss(p.state, ln.moves);
+        final (r, i) = _reqIss(p.state, ln.moves, issuedOpen: p.awaitingShop);
         ln.requested = r;
         ln.issued = i;
         ln.allDemand = ln.moves.fold(0.0, (a, m) => a + numOf(m['product_uom_qty']));
@@ -587,7 +675,7 @@ class Service {
     await _tripNumbers(res);
     for (final p in res) {
       p.sentAt = splitSent(p.origin).$2;
-      p.sent = p.sentAt != null || p.state != 'draft';
+      p.sent = p.sentAt != null || p.state != 'draft' || !p.origin.startsWith(reqPrefix);
       p.late = p.tripNo == 1 && !p.note.contains(noRequestNote) && isLate(cfg, p.sentAt ?? p.raw['create_date'], p.scheduledDate);
     }
     return res;
@@ -610,7 +698,7 @@ class Service {
     if (to != null) dom.add(['scheduled_date', '<=', dayEndUtc(to)]);
     var roots = await _pickings(dom);
     if (outletIds != null && outletIds.isNotEmpty) {
-      roots = roots.where((r) => outletIds.contains(parseOrigin(r.origin).$1)).toList();
+      roots = roots.where((r) => outletIds.contains(outletOf(r))).toList();
     }
     final members = <int, Picking>{for (final r in roots) r.id: r};
     final parentOf = <int, int?>{for (final r in roots) r.id: null};
@@ -650,11 +738,18 @@ class Service {
   Chain _makeChain(Picking root, List<Picking> mem) {
     final deliveries = mem.where((p) => p.state == 'done').toList();
     final open = mem.where((p) => openStates.contains(p.state)).firstOrNull;
+    final onTheWay = mem.any((p) => p.awaitingShop);
     final lines = <int, Line>{};
     for (final p in mem) {
       for (final ln in p.lines) {
         final c = lines.putIfAbsent(ln.productId, () => ln.copyEmpty());
-        if (openStates.contains(p.state) || p.state == 'draft') {
+        if (p.awaitingShop) {
+          // direct flow: issued by the store, not accepted by the shop yet
+          c.requested += ln.requested;
+          c.issued += ln.issued;
+          if (ln.issued > 0) c.trips.add((p.name, ln.issued));
+          if (keepBalanceOf(p.origin)) c.pending += (ln.requested - ln.issued).clamp(0, double.infinity).toDouble();
+        } else if (openStates.contains(p.state) || p.state == 'draft') {
           c.requested += ln.requested;
           c.pending += ln.requested; // draft / sent / open: not delivered yet, not short
         } else {
@@ -670,7 +765,9 @@ class Service {
     }
     String state;
     if (root.state == 'draft') {
-      state = splitSent(root.origin).$2 != null ? stSent : stDraft;
+      state = splitSent(root.origin).$2 != null || !root.origin.startsWith(reqPrefix) ? stSent : stDraft;
+    } else if (onTheWay) {
+      state = 'On the way';
     } else if (deliveries.isEmpty && open == null) {
       state = 'Cancelled';
     } else if (open != null && deliveries.isNotEmpty) {
@@ -680,7 +777,7 @@ class Service {
     } else {
       state = lines.values.any((c) => c.short > 0) ? 'Closed short' : 'Delivered';
     }
-    final oid = parseOrigin(root.origin).$1;
+    final oid = outletOf(root);
     final late = !root.note.contains(noRequestNote) &&
         isLate(cfg, splitSent(root.origin).$2 ?? root.raw['create_date'], root.scheduledDate);
     return Chain(root, mem, deliveries, open, state, lines.values.toList(), late, oid, outletName(oid));
@@ -692,7 +789,7 @@ class Service {
       ..._reqDomain(),
       ['backorder_id', '=', false],
       ['state', '!=', 'cancel'],
-      ['origin', '=like', '$reqPrefix$outletId/%'],
+      ..._outletDom(outletId),
     ], ['id'], order: 'scheduled_date desc, id desc', limit: 1);
     if (last.isEmpty) return (null, <(Rec, double)>[]);
     final ch = (await chains(rootIds: [last.first['id'] as int])).first;
@@ -707,7 +804,7 @@ class Service {
       ..._reqDomain(),
       ['backorder_id', '=', false],
       ['state', 'not in', ['draft', 'cancel']],
-      ['origin', '=like', '$reqPrefix$outletId/%'],
+      ..._outletDom(outletId),
       ['create_date', '>=', since],
     ], ['id']);
     if (roots.isEmpty) return [];
@@ -752,6 +849,7 @@ class Service {
     if (pk == null) throw AppError('Request not found.');
     if (pk.state == 'draft') throw AppError('This request is still a draft at the outlet (not marked To Do).');
     if (!openStates.contains(pk.state)) throw AppError('This request is already issued or cancelled.');
+    if (pk.awaitingShop) throw AppError('This request is already on the way. The shop accepts it in Receiving first.');
     final total = issued.values.fold(0.0, (a, b) => a + b) + extra.fold(0.0, (a, e) => a + e.$2);
     if (total <= 0) throw AppError('Nothing to issue: all issued quantities are 0.');
     final src = m2oId(pk.raw['location_id'])!, dest = m2oId(pk.raw['location_dest_id'])!;
@@ -775,6 +873,13 @@ class Service {
         final q = i == 0 ? want : 0.0;
         await c.write('stock.move', [live[i]['id'] as int], {'quantity': q, 'picked': q > 0});
       }
+    }
+    if (direct) {
+      // The shop validates when the goods arrive (Receiving -> Accept); remember this trip on the request.
+      final o = stripIssue((await c.read('stock.picking', [pickingId], ['origin'])).first['origin']);
+      await c.write('stock.picking', [pickingId],
+          {'origin': '$o|ISSUED@${nowUtc()}|RUN=$run|BAL=${keepBalance ? 'keep' : 'close'}'});
+      return (null, null);
     }
     await _runValidate(pickingId, keepBalance: keepBalance);
     final rid = await ensureReceipt(pickingId, run: run);
@@ -819,6 +924,7 @@ class Service {
 
   Future<List<Picking>> receipts({List<int>? outletIds, List<String>? states, DateTime? from, DateTime? to, int? run,
       Set<String>? refs}) async {
+    if (direct) return _directReceipts(outletIds: outletIds, states: states, from: from, to: to, run: run);
     final dom = [..._receiptDomain()];
     if (outletIds != null && outletIds.isNotEmpty) dom.add(['location_dest_id', 'in', outletIds]);
     if (states != null) dom.add(['state', 'in', states]);
@@ -830,7 +936,45 @@ class Service {
     return res;
   }
 
+  /// Direct flow: requests the store has issued (on the way / accepted), shaped like receipts.
+  Future<List<Picking>> _directReceipts({List<int>? outletIds, List<String>? states, DateTime? from, DateTime? to, int? run}) async {
+    final dom = [..._reqDomain(), ['origin', 'ilike', '|ISSUED@']];
+    if (outletIds != null && outletIds.isNotEmpty) dom.add(['picking_type_id', 'in', [for (final o in outletIds) typeOf(o)].whereType<int>().toList()]);
+    if (states != null) dom.add(['state', 'in', states]);
+    if (from != null) dom.add(['write_date', '>=', dayStartUtc(from)]); // issuing writes the transfer
+    var res = await _attachMoves(await _pickings(dom, order: 'id desc'));
+    if (from != null || to != null) {
+      res = res.where((p) {
+        final d = utcToLocal(p.issuedAt);
+        if (d == null) return false;
+        if (from != null && d.isBefore(dateOnly(from))) return false;
+        if (to != null && !d.isBefore(dateOnly(to).add(const Duration(days: 1)))) return false;
+        return true;
+      }).toList();
+    }
+    if (run != null) res = res.where((p) => p.run == run).toList();
+    for (final p in res) {
+      p.ref = p.name;
+      p.receiptName = p.name;
+      for (final l in p.lines) {
+        l.requested = l.issued; // what the shop must find in the delivery
+      }
+    }
+    return res;
+  }
+
   Future<void> acceptReceipt(int receiptId) async {
+    if (direct) {
+      final pk = (await c.read('stock.picking', [receiptId], ['state', 'origin'])).first;
+      if (pk['state'] == 'done') throw AppError('Already received.');
+      if (issuedAtOf(pk['origin']) == null) throw AppError('The store has not sent this request yet.');
+      await _runValidate(receiptId, keepBalance: keepBalanceOf(pk['origin']));
+      // The balance (next trip) is a fresh request again: drop the trip markers Odoo copied onto it.
+      for (final bo in await c.searchRead('stock.picking', [['backorder_id', '=', receiptId]], ['id', 'origin'])) {
+        await c.write('stock.picking', [bo['id'] as int], {'origin': stripIssue(bo['origin'])});
+      }
+      return;
+    }
     final rc = (await _attachMoves(await _pickings([['id', '=', receiptId]]))).firstOrNull;
     if (rc == null) throw AppError('Receipt not found.');
     if (rc.state == 'done') throw AppError('Already received.');
@@ -847,6 +991,18 @@ class Service {
   // --------------------------------------------------------- dispatch data
   /// Trips loaded on the vehicle (one receipt per trip), shaped like issued pickings.
   Future<List<Picking>> dispatchData(DateTime from, DateTime to, {List<int>? outletIds, int? run}) async {
+    if (direct) {
+      final ps = await _directReceipts(outletIds: outletIds, from: from, to: to, run: run);
+      await _tripNumbers(ps);
+      for (final p in ps) {
+        for (final l in p.lines) {
+          l.issued = l.requested;
+        }
+        p.raw['date_done'] = p.issuedAt;
+      }
+      ps.sort((a, b) => a.outlet != b.outlet ? a.outlet.compareTo(b.outlet) : a.id.compareTo(b.id));
+      return ps;
+    }
     final rcs = await receipts(outletIds: outletIds, from: from, to: to, run: run);
     final names = rcs.map((r) => r.ref).toSet().toList();
     final issues = <String, Picking>{};
@@ -884,6 +1040,23 @@ class Service {
   Future<List<Chain>> shortageData(DateTime? from, DateTime? to, {List<int>? outletIds}) async {
     var chs = await chains(outletIds: outletIds, from: from, to: to, includeCancelled: false);
     chs = chs.where((c) => c.state != stDraft && c.state != stSent).toList();
+    if (direct) {
+      // the shop validates: a done trip is received, an issued one is on the way
+      for (final ch in chs) {
+        final rec = <int, double>{}, way = <int, double>{};
+        for (final p in ch.members) {
+          for (final l in p.lines) {
+            if (p.state == 'done') rec[l.productId] = (rec[l.productId] ?? 0) + l.issued;
+            if (p.awaitingShop) way[l.productId] = (way[l.productId] ?? 0) + l.issued;
+          }
+        }
+        for (final l in ch.lines) {
+          l.received = rec[l.productId] ?? 0;
+          l.inTransit = way[l.productId] ?? 0;
+        }
+      }
+      return chs;
+    }
     final names = <String, Chain>{for (final c in chs) for (final p in c.deliveries) p.name: c};
     final received = <String, double>{}, transit = <String, double>{};
     if (names.isNotEmpty) {

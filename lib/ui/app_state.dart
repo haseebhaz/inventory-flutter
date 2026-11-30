@@ -28,9 +28,18 @@ class AppState extends ChangeNotifier {
 
   void setClient(OdooClient c) {
     client = c;
-    service = Service(c, cfg);
+    _newService();
     notifyListeners();
     syncShared();
+  }
+
+  /// New service (clears caches); then ask Odoo which shops this user may see.
+  void _newService() {
+    final s = Service(client!, cfg);
+    service = s;
+    s.loadAccess().then((_) {
+      if (identical(service, s)) notifyListeners();
+    });
   }
 
   /// Load the company settings kept in Odoo and use them on this device (device-only choices stay).
@@ -56,7 +65,7 @@ class AppState extends ChangeNotifier {
       sharedInfo = 'Company settings from Odoo, saved by ${j['saved_by'] ?? '?'} on ${fmtDt(str(j['saved_at']))}.';
       if (changed) {
         await cfg.save();
-        service = Service(client!, cfg);
+        _newService();
       }
       notifyListeners();
     } catch (e) {
@@ -67,7 +76,7 @@ class AppState extends ChangeNotifier {
 
   /// Settings changed: new service (clears caches), rebuild screens.
   void refresh() {
-    if (client != null) service = Service(client!, cfg);
+    if (client != null) _newService();
     notifyListeners();
   }
 

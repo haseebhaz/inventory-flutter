@@ -43,7 +43,10 @@ class _ReportsPageState extends State<ReportsPage> {
       case 'dispatch':
         data = (await s.dispatchData(from, to, outletIds: outs, run: vRun)).map(rp.Src.p).toList();
       case 'production':
-        data = (await s.requests(outletIds: outs, from: from, to: to, states: openStates)).map(rp.Src.p).toList();
+        data = (await s.requests(outletIds: outs, from: from, to: to, states: openStates))
+            .where((p) => !p.awaitingShop)
+            .map(rp.Src.p)
+            .toList();
       case 'shortage':
         chains = await s.shortageData(from, to, outletIds: outs);
       default:

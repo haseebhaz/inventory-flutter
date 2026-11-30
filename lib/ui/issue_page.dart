@@ -52,7 +52,8 @@ class _IssuePageState extends State<IssuePage> {
   Future<void> load() async {
     final r = await run(context, () => s.requests(outletIds: shops.toList(), from: from, to: to, states: [...openStates, 'draft']), title: 'Load');
     if (r == null || !mounted) return;
-    final list = r.where((p) => p.state != 'draft' || p.sent).toList()
+    // Direct flow: requests already sent to the shop wait there for Accept - not issuable again.
+    final list = r.where((p) => (p.state != 'draft' || p.sent) && !p.awaitingShop).toList()
       ..sort((a, b) {
         final x = (a.state == 'draft' ? 0 : 1).compareTo(b.state == 'draft' ? 0 : 1);
         if (x != 0) return x;
@@ -278,7 +279,7 @@ class _IssuePageState extends State<IssuePage> {
     await doneDialog(
         context,
         'Issued',
-        '${p.name} issued to ${p.outlet}\ntrip ${p.tripNo} · vehicle run $vRun · $n items${balance != null ? '\nBalance kept for the next trip.' : ''}\n\n'
+        '${p.name} issued to ${p.outlet}\ntrip ${p.tripNo} · vehicle run $vRun · $n items${balance != null ? '\nBalance kept for the next trip.' : ''}${s.direct ? '\nThe shop accepts it in Receiving when it arrives.' : ''}\n\n'
             'Print the delivery slip for the driver?\n(All shops of a run together: Reports → Driver dispatch note.)',
         (fmt) => rp.dispatch([rp.Src.p(p)], fmtDt(p.dateDone, time: false), company, run: vRun),
         app.cfg.print);
