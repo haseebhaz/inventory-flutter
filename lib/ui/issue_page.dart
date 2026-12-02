@@ -32,6 +32,16 @@ class _IssuePageState extends State<IssuePage> {
   DateTime from = DateTime.now().subtract(const Duration(days: 1));
   DateTime to = DateTime.now().add(const Duration(days: 1));
   late Set<int> shops = {for (final o in s.outlets()) o['location_id'] as int};
+  late final Set<int> _known = {...shops};
+
+  /// Shops added later (e.g. company settings loaded from Odoo after this screen opened) are ticked too.
+  void _addNewShops() {
+    if (!app.isStore) return;
+    for (final o in s.outlets()) {
+      final id = o['location_id'] as int;
+      if (_known.add(id)) shops.add(id);
+    }
+  }
   List<Picking> reqs = [];
   int? sel;
   _Cur? cur;
@@ -50,6 +60,7 @@ class _IssuePageState extends State<IssuePage> {
   }
 
   Future<void> load() async {
+    _addNewShops();
     final r = await run(context, () => s.requests(outletIds: shops.toList(), from: from, to: to, states: [...openStates, 'draft']), title: 'Load');
     if (r == null || !mounted) return;
     // Direct flow: requests already sent to the shop wait there for Accept - not issuable again.

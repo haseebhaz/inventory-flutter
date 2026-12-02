@@ -18,14 +18,26 @@ class ProductionPage extends StatefulWidget {
 class _ProductionPageState extends State<ProductionPage> {
   AppState get app => widget.app;
   Service get s => app.service!;
-  DateTime from = DateTime.now().add(const Duration(days: 1));
+  // From today: requests made directly in Odoo usually carry today's date (Odoo's default).
+  DateTime from = DateTime.now();
   DateTime to = DateTime.now().add(const Duration(days: 1));
   late Set<int> shops = {for (final o in s.outlets()) o['location_id'] as int};
+  late final Set<int> _known = {...shops};
+
+  /// Shops added later (e.g. company settings loaded from Odoo after this screen opened) are ticked too.
+  void _addNewShops() {
+    if (!app.isStore) return;
+    for (final o in s.outlets()) {
+      final id = o['location_id'] as int;
+      if (_known.add(id)) shops.add(id);
+    }
+  }
   bool inclIssued = false;
   List<Picking> data = [], pending = [];
   Set<String> depts = {}, chosen = {};
 
   Future<void> load() async {
+    _addNewShops();
     final states = [...openStates, if (inclIssued) 'done', 'draft'];
     final r = await run(context, () => s.requests(outletIds: shops.toList(), from: from, to: to, states: states), title: 'Load');
     if (r == null || !mounted) return;

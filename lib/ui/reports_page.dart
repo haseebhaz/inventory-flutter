@@ -23,6 +23,16 @@ class _ReportsPageState extends State<ReportsPage> {
   String kind = 'req_shop';
   DateTime from = DateTime.now(), to = DateTime.now();
   late Set<int> shops = app.isStore ? {for (final o in s.outlets()) o['location_id'] as int} : {app.myOutlet!};
+  late final Set<int> _known = {...shops};
+
+  /// Shops added later (e.g. company settings loaded from Odoo after this screen opened) are ticked too.
+  void _addNewShops() {
+    if (!app.isStore) return;
+    for (final o in s.outlets()) {
+      final id = o['location_id'] as int;
+      if (_known.add(id)) shops.add(id);
+    }
+  }
   int? vRun;
   bool onlyShort = true;
   final driver = TextEditingController(), vehicle = TextEditingController();
@@ -38,6 +48,7 @@ class _ReportsPageState extends State<ReportsPage> {
       };
 
   Future<void> _load() async {
+    _addNewShops();
     final outs = shops.toList();
     switch (kind) {
       case 'dispatch':

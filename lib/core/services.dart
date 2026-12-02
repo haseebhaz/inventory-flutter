@@ -33,7 +33,7 @@ const rcvStateLabel = {
 
 const productFields = ['id', 'display_name', 'name', 'default_code', 'barcode', 'uom_id', 'categ_id', 'tracking', 'type'];
 const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_done', 'create_date', 'note',
-  'location_id', 'location_dest_id', 'create_uid', 'move_ids', 'backorder_id', 'partner_id'];
+  'location_id', 'location_dest_id', 'create_uid', 'move_ids', 'backorder_id', 'partner_id', 'picking_type_id'];
 
 /// Settings every device must share (kept once in Odoo); the rest stays per device.
 const sharedKeys = ['flow', 'picking_type_id', 'store_location_id', 'transit_location_id', 'outlets', 'department_level',
@@ -267,8 +267,14 @@ class Service {
   int? outletOf(Picking p) {
     final oid = parseOrigin(p.origin).$1;
     if (oid != null || !direct) return oid;
+    // Direct flow: the shop is known from its own request operation type (the transfer may go to a
+    // sub-location of the shop, or to a location other than the one ticked in Settings).
+    final t = m2oId(p.raw['picking_type_id']);
+    for (final o in cfg.outlets) {
+      if (o['picking_type_id'] == t) return o['location_id'] as int;
+    }
     final dest = m2oId(p.raw['location_dest_id']);
-    return outlets().any((o) => o['location_id'] == dest) ? dest : null;
+    return cfg.outlets.any((o) => o['location_id'] == dest) ? dest : null;
   }
 
   void checkSetup() {
