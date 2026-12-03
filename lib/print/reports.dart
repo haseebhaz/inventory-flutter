@@ -112,9 +112,16 @@ String _item(Line l) => pname(l.product);
 String _q(double v) => fmtQty(v);
 double _sum(Iterable<double> it) => it.fold(0.0, (a, b) => a + b);
 
+/// The required dates of the requests themselves (not the From / To used to search).
+String requiredPeriod(List<Src> ps, {DateTime? from, DateTime? to}) {
+  final ds = ps.map((p) => utcToLocal(p.scheduledDate)).whereType<DateTime>().map(dateOnly).toList()..sort();
+  return ds.isEmpty ? period(from, to) : period(ds.first, ds.last);
+}
+
 Report build(String kind, List<Src> ps, String fmt,
     {DateTime? from, DateTime? to, String company = '', Set<String>? departments}) {
-  final per = period(from, to);
+  // Dispatch is by issue date (the search range); everything else shows the requests' own required dates.
+  final per = kind == 'dispatch' ? period(from, to) : requiredPeriod(ps, from: from, to: to);
   switch (kind) {
     case 'production':
       return productionSheet(ps, fmt, per, company, departments);
@@ -216,7 +223,7 @@ Report pickingList(List<Src> ps, String fmt, String per, String company, [Set<St
       }
     }
     sections.add(Section('SHOP: ${reqs.first.outlet}', cols, rows,
-        meta: [('Requests', reqs.map((p) => p.name).join(', ')), ('Items', '${agg.length}')],
+        meta: [('Requests', reqs.map((p) => p.name).join(', ')), ('Required', requiredPeriod(reqs)), ('Items', '${agg.length}')],
         pageBreak: sections.isNotEmpty, cutAfter: true, signatures: ['Picked by', 'Checked by']));
   }
   return Report('PICKING LIST', [('Required date', per)], sections, company: company);
