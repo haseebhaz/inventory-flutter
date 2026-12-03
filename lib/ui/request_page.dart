@@ -155,11 +155,12 @@ class _RequestPageState extends State<RequestPage> {
 
   /// [exact]: this very variant (a favourite or a line of the request); otherwise a product with
   /// several variants first asks which one (e.g. Sponge 60x40: Black / White).
-  Future<void> productTapped(P? p, {P? fav, bool exact = false}) async {
-    if (p == null) {
+  Future<void> productTapped(P? tapped, {P? fav, bool exact = false}) async {
+    if (tapped == null) {
       toast(context, 'This item is no longer a shop product in Odoo.');
       return;
     }
+    var p = tapped;
     if (readonly) {
       toast(context, 'This request is already accepted by the store. Tap New to start another.');
       return;
