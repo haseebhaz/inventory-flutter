@@ -207,6 +207,12 @@ class Service {
   Future<int?> myPartnerId() async => m2oId((await _user())['partner_id']);
   Future<String> myName() async => str((await _user())['name']);
 
+  /// State of one transfer ('draft' = request still waiting for the store to accept it).
+  Future<String> pickingState(int id) async {
+    final r = await c.read('stock.picking', [id], ['state']);
+    return r.isEmpty ? 'cancel' : str(r.first['state']);
+  }
+
   /// All shop variants of the same product (same template), the given one first.
   Future<List<Rec>> variantsOf(Rec p) async {
     final t = m2oId(p['product_tmpl_id']);

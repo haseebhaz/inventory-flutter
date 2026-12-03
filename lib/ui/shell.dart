@@ -90,31 +90,60 @@ class _ShellState extends State<Shell> {
     _popupOpen = true;
     while (mounted && app.notifier.popups.isNotEmpty) {
       final n = app.notifier.popups.removeAt(0);
+      // already accepted (on another device / by a colleague)? then no ringing at all
+      if (await _handledElsewhere(n.pickingId)) {
+        n.read = true;
+        continue;
+      }
       try {
         await _player.setReleaseMode(ReleaseMode.loop);
         await _player.play(AssetSource('sounds/alert.wav'));
       } catch (_) {}
       if (!mounted) break;
+      // while it rings, check Odoo every 10 s: accepted elsewhere -> stop here too
+      BuildContext? dctx;
+      var elsewhere = false;
+      final watch = Timer.periodic(const Duration(seconds: 10), (_) async {
+        if (dctx == null || elsewhere) return;
+        if (await _handledElsewhere(n.pickingId) && dctx != null && dctx!.mounted) {
+          elsewhere = true;
+          Navigator.of(dctx!).pop();
+        }
+      });
       final open = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (c) => AlertDialog(
           icon: const Icon(Icons.notifications_active, color: Brand.blue, size: 40),
           title: Text(n.title),
-          content: Text('${n.body}\n\nOpen it to Accept and Print.', style: const TextStyle(fontSize: 16)),
+          content: Builder(builder: (bc) {
+            dctx = c;
+            return Text('${n.body}\n\nOpen it to Accept and Print.', style: const TextStyle(fontSize: 16));
+          }),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Later')),
             FilledButton.icon(onPressed: () => Navigator.pop(c, true), icon: const Icon(Icons.open_in_new), label: const Text('Open')),
           ],
         ),
       );
+      watch.cancel();
+      dctx = null;
       try {
         await _player.stop();
       } catch (_) {}
       n.read = true;
+      if (elsewhere && mounted) toast(context, '${n.title}: already accepted on another device.');
       if (open == true) await _openNote(n);
     }
     _popupOpen = false;
+  }
+
+  Future<bool> _handledElsewhere(int pickingId) async {
+    try {
+      return await app.service!.pickingState(pickingId) != 'draft';
+    } catch (_) {
+      return false; // offline: keep ringing
+    }
   }
 
   Widget _bell({Color? color}) {
