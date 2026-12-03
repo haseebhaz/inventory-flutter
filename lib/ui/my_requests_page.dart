@@ -162,7 +162,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
           TCol('Pend', flex: 2, right: true), TCol('Short', flex: 2, right: true),
         ], [
           for (final l in c.lines)
-            [l.name, l.uom, fmtQty(l.requested), l.issued > 0 ? fmtQty(l.issued) : '-', l.pending > 0 ? fmtQty(l.pending) : '-', l.short > 0 ? fmtQty(l.short) : '-']
+            [pname(l.product), l.uom, fmtQty(l.requested), l.issued > 0 ? fmtQty(l.issued) : '-', l.pending > 0 ? fmtQty(l.pending) : '-', l.short > 0 ? fmtQty(l.short) : '-']
         ], colors: [for (final l in c.lines) l.short > 0 ? Brand.yellow : null]),
       ),
       const SizedBox(height: 6),
@@ -188,7 +188,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
             Expanded(flex: 6, child: Panel(child: _details())),
           ]),
         ),
-        const Text('Double-click a request to open it. Draft and Sent requests can still be changed until the store marks them To Do.',
+        const Text('Double-click a request to open it. Draft and Sent requests can still be changed until the store accepts them.',
             style: TextStyle(color: Brand.muted, fontSize: 12)),
       ]);
     }

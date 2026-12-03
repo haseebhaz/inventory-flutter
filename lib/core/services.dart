@@ -20,10 +20,10 @@ const openStates = ['confirmed', 'waiting', 'assigned'];
 const noRequestNote = 'Issued by store without request';
 const stDraft = 'Draft';
 const stSent = 'Sent - waiting store';
-const stToDo = 'To Do (accepted by store)';
+const stToDo = 'Accepted by store';
 
 const stateLabel = {
-  'draft': 'Draft', 'confirmed': 'To Do', 'waiting': 'To Do', 'assigned': 'To Do',
+  'draft': 'Draft', 'confirmed': 'Accepted', 'waiting': 'Accepted', 'assigned': 'Accepted',
   'done': 'Issued', 'cancel': 'Cancelled',
 };
 const rcvStateLabel = {
@@ -31,7 +31,8 @@ const rcvStateLabel = {
   'done': 'Received', 'cancel': 'Cancelled',
 };
 
-const productFields = ['id', 'display_name', 'name', 'default_code', 'barcode', 'uom_id', 'categ_id', 'tracking', 'type'];
+const productFields = ['id', 'display_name', 'name', 'default_code', 'barcode', 'uom_id', 'categ_id', 'tracking', 'type', 'product_tmpl_id'];
+
 const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_done', 'create_date', 'note',
   'location_id', 'location_dest_id', 'create_uid', 'move_ids', 'backorder_id', 'partner_id', 'picking_type_id'];
 
@@ -51,7 +52,7 @@ class PendingRequestExists extends AppError {
   final Map<String, dynamic> pending;
   PendingRequestExists(this.pending)
       : super('This shop already has a pending request ${pending['name']}. Only one request can be '
-            'pending until the store marks it To Do.');
+            'pending until the store accepts it.');
 }
 
 typedef Rec = Map<String, dynamic>;
@@ -116,6 +117,14 @@ bool isLate(Config cfg, dynamic sentUtc, dynamic requiredUtc) {
 }
 
 /// One product inside a transfer / request.
+/// One notification: key is unique and stable (used to know what was already seen).
+class Activity {
+  final String key, kind, title, body, outlet;
+  final int pickingId;
+  final Chain? chain;
+  Activity(this.key, this.kind, this.title, this.body, this.pickingId, this.outlet, this.chain);
+}
+
 class Line {
   final int productId;
   final Rec product;
@@ -127,6 +136,7 @@ class Line {
   Line(this.productId, this.product, this.code, this.barcode, this.name, this.uom, this.department);
 
   Line copyEmpty() => Line(productId, product, code, barcode, name, uom, department);
+  String get variant => variantOf(product);
 }
 
 /// One stock.picking with its lines (request, balance, or receipt).
@@ -196,6 +206,84 @@ class Service {
   /// The signed-in user's own contact (goes into the request's Contact field).
   Future<int?> myPartnerId() async => m2oId((await _user())['partner_id']);
   Future<String> myName() async => str((await _user())['name']);
+
+  /// All shop variants of the same product (same template), the given one first.
+  Future<List<Rec>> variantsOf(Rec p) async {
+    final t = m2oId(p['product_tmpl_id']);
+    if (t == null) return [p];
+    final all = (await allProducts()).where((x) => m2oId(x['product_tmpl_id']) == t).toList();
+    return all.length < 2 ? [p] : all;
+  }
+
+  // ------------------------------------------------------------ user's own settings kept in Odoo
+  // A private file of the signed-in user (not linked to any record: only its creator and the
+  // administrator can read it). Holds device mode, This shop, text size and favourites.
+  String get _userFileName => 'carawan_inventory_user_${c.uid}.json';
+
+  Future<List<Rec>> _userFile() async {
+    await _user();
+    return c.searchRead('ir.attachment',
+        [['name', '=', _userFileName], ['res_model', '=', false], ['create_uid', '=', c.uid]], ['id', 'datas'], limit: 1);
+  }
+
+  Future<Map<String, dynamic>?> loadUserSettings() async {
+    final f = await _userFile();
+    if (f.isEmpty || f.first['datas'] is! String) return null;
+    final j = jsonDecode(utf8.decode(base64.decode(f.first['datas'] as String)));
+    return j is Map<String, dynamic> ? j : null;
+  }
+
+  Future<void> saveUserSettings(Map<String, dynamic> data) async {
+    final datas = base64.encode(utf8.encode(jsonEncode(data)));
+    final f = await _userFile();
+    if (f.isNotEmpty) {
+      await c.write('ir.attachment', [f.first['id'] as int], {'datas': datas});
+    } else {
+      await c.create('ir.attachment', {'name': _userFileName, 'mimetype': 'application/json', 'datas': datas});
+    }
+  }
+
+  // ------------------------------------------------------------ activity (bell / popups)
+  /// Events about recent requests that concern this user: store -> new requests and shops'
+  /// "received"; shop -> accepted, issued, closed short. Each has a stable key.
+  Future<List<Activity>> activity({required bool store, int? myOutlet}) async {
+    final since = DateTime.now().subtract(const Duration(days: 3));
+    final out = <Activity>[];
+    final outs = store ? [for (final o in outlets()) o['location_id'] as int] : [if (myOutlet != null) myOutlet];
+    if (outs.isEmpty) return out;
+    final chs = await chains(outletIds: outs, from: since, includeCancelled: true);
+    String req(Chain ch) => '${ch.root.name}  ·  ${ch.lines.length} lines  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}';
+    for (final ch in chs) {
+      if (store) {
+        if (ch.state == stSent) {
+          out.add(Activity('new:${ch.id}', 'new', 'New request - ${ch.outlet}', req(ch), ch.root.id, ch.outlet, ch));
+        }
+        if (direct) {
+          for (final p in ch.members.where((p) => p.state == 'done' && p.issuedAt != null)) {
+            out.add(Activity('rcv:${p.id}', 'received', '${ch.outlet} received ${p.name}', 'Confirmed received by the shop', p.id, ch.outlet, ch));
+          }
+        }
+      } else {
+        if (ch.state != stDraft && ch.state != stSent && ch.state != 'Cancelled') {
+          out.add(Activity('acc:${ch.id}', 'accepted', 'Accepted by the store', req(ch), ch.root.id, ch.outlet, ch));
+        }
+        for (final p in ch.members) {
+          if (p.awaitingShop || (!direct && p.state == 'done')) {
+            out.add(Activity('iss:${p.id}', 'issued', 'Issued - on the way', '${p.name}  ·  confirm it in Receiving when it arrives', p.id, ch.outlet, ch));
+          }
+        }
+        if (ch.state == 'Closed short') {
+          out.add(Activity('short:${ch.id}', 'short', 'Closed short by the store', '${ch.root.name}: some items will not be delivered', ch.root.id, ch.outlet, ch));
+        }
+      }
+    }
+    if (store && !direct) {
+      for (final r in await receipts(outletIds: outs, states: ['done'], from: since)) {
+        out.add(Activity('rcv:${r.id}', 'received', '${r.outlet} received ${r.name}', 'Confirmed received by the shop', r.id, r.outlet, null));
+      }
+    }
+    return out;
+  }
 
   // ------------------------------------------------------------ company settings kept in Odoo
   // One small JSON file attached to the company in Odoo. Every user can read it; only an Odoo
@@ -531,7 +619,7 @@ class Service {
     _checkLines(lines);
     final pk = (await c.read('stock.picking', [pickingId], ['state', 'move_ids', 'origin', 'location_id', 'location_dest_id'])).first;
     if (pk['state'] != 'draft') {
-      throw AppError("The store has already accepted this request (Mark as To Do), so it can't be changed any "
+      throw AppError("The store has already accepted this request, so it can't be changed any "
           'more. Call the store, or send a new request for extra items.');
     }
     final src = m2oId(pk['location_id'])!, dest = m2oId(pk['location_dest_id'])!;
@@ -641,7 +729,8 @@ class Service {
         ln.issued = i;
         ln.allDemand = ln.moves.fold(0.0, (a, m) => a + numOf(m['product_uom_qty']));
       }
-      p.lines = agg.values.toList();
+      // lines with nothing requested and nothing issued (Odoo templates with 0 qty) are hidden
+      p.lines = agg.values.where((l) => l.allDemand > 0 || l.issued > 0).toList();
     }
     return pickings;
   }
@@ -853,7 +942,7 @@ class Service {
       {List<(Rec, double)> extra = const [], bool keepBalance = true, int run = 1}) async {
     var pk = await request(pickingId);
     if (pk == null) throw AppError('Request not found.');
-    if (pk.state == 'draft') throw AppError('This request is still a draft at the outlet (not marked To Do).');
+    if (pk.state == 'draft') throw AppError('This request is still a draft at the outlet (not accepted yet).');
     if (!openStates.contains(pk.state)) throw AppError('This request is already issued or cancelled.');
     if (pk.awaitingShop) throw AppError('This request is already on the way. The shop accepts it in Receiving first.');
     final total = issued.values.fold(0.0, (a, b) => a + b) + extra.fold(0.0, (a, e) => a + e.$2);

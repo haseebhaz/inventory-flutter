@@ -42,7 +42,8 @@ class _ReportsPageState extends State<ReportsPage> {
 
   String get hint => switch (kind) {
         'dispatch' => 'Dates = issue date. One slip / page per shop for the chosen vehicle run.',
-        'production' => 'Dates = required date. Only what is still to deliver (To Do requests and balances).',
+        'production' => 'Dates = required date. Only what is still to deliver (accepted requests and balances).',
+        'picking' => 'Dates = required date. Accepted requests only. One page per shop; Picked and Tick are left blank to fill in.',
         'shortage' => 'Dates = required date. Requested vs delivered (all trips) vs received by the shop.',
         _ => 'Dates = required date. One line per request; delivered = all trips together.',
       };
@@ -54,6 +55,7 @@ class _ReportsPageState extends State<ReportsPage> {
       case 'dispatch':
         data = (await s.dispatchData(from, to, outletIds: outs, run: vRun)).map(rp.Src.p).toList();
       case 'production':
+      case 'picking':
         data = (await s.requests(outletIds: outs, from: from, to: to, states: openStates))
             .where((p) => !p.awaitingShop)
             .map(rp.Src.p)

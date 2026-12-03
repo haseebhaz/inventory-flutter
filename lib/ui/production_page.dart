@@ -50,20 +50,30 @@ class _ProductionPageState extends State<ProductionPage> {
   }
 
   Future<void> acceptPending() async {
-    if (!await confirm(context, 'Mark as To Do', 'Accept ${pending.length} request(s)? The shops can no longer edit them after this.')) return;
-    await run(context, () => s.markTodo(pending.map((p) => p.id).toList()), title: 'Mark as To Do');
+    if (!await confirm(context, 'Accept', 'Accept ${pending.length} request(s)? The shops can no longer edit them after this.')) return;
+    await run(context, () => s.markTodo(pending.map((p) => p.id).toList()), title: 'Accept');
     await load();
   }
 
-  void printIt() {
+  rp.Report Function(String)? _builder(String kind) {
     if (data.isEmpty) {
       toast(context, 'Load data first.');
-      return;
+      return null;
     }
     final company = str(app.cfg['company_name']);
-    printDialog(context,
-        (fmt) => rp.build('production', data.map(rp.Src.p).toList(), fmt, from: from, to: to, company: company, departments: chosen),
-        app.cfg.print);
+    // picking list: accepted requests that are still to deliver
+    final src = (kind == 'picking' ? data.where((p) => openStates.contains(p.state)) : data).map(rp.Src.p).toList();
+    return (fmt) => rp.build(kind, src, fmt, from: from, to: to, company: company, departments: chosen);
+  }
+
+  void printIt([String kind = 'production']) {
+    final b = _builder(kind);
+    if (b != null) printDialog(context, b, app.cfg.print);
+  }
+
+  void viewIt([String kind = 'production']) {
+    final b = _builder(kind);
+    if (b != null) viewReport(context, b);
   }
 
   @override
@@ -81,7 +91,7 @@ class _ProductionPageState extends State<ProductionPage> {
     }
     final deptKeys = tree.keys.toList()..sort();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Text('Requests marked To Do, by REQUIRED date. Print one sheet per department for production.',
+      const Text('Accepted requests, by REQUIRED date. Print one sheet per department for production.',
           style: TextStyle(color: Brand.muted)),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -89,7 +99,10 @@ class _ProductionPageState extends State<ProductionPage> {
         SizedBox(width: 160, child: DateField('To', to, (d) => setState(() => to = d))),
         FilterChip(label: const Text('Include already issued'), selected: inclIssued, onSelected: (v) => setState(() => inclIssued = v)),
         FilledButton(onPressed: load, child: const Text('Load')),
-        OutlinedButton.icon(onPressed: printIt, icon: const Icon(Icons.print), label: const Text('Print production sheets')),
+        OutlinedButton.icon(onPressed: () => viewIt(), icon: const Icon(Icons.visibility), label: const Text('View')),
+        OutlinedButton.icon(onPressed: () => printIt(), icon: const Icon(Icons.print), label: const Text('Print production sheets')),
+        OutlinedButton.icon(onPressed: () => viewIt('picking'), icon: const Icon(Icons.visibility), label: const Text('View picking list')),
+        OutlinedButton.icon(onPressed: () => printIt('picking'), icon: const Icon(Icons.checklist), label: const Text('Print picking list')),
       ]),
       const SizedBox(height: 6),
       ShopChips(s.outlets(), shops, (v) => setState(() => shops = v)),
@@ -98,10 +111,10 @@ class _ProductionPageState extends State<ProductionPage> {
           padding: const EdgeInsets.only(top: 6),
           child: Row(children: [
             Expanded(
-              child: Text('⚠ ${pending.length} sent request(s) not marked To Do yet - NOT included: ${pending.map((p) => p.outlet).toSet().join(', ')}',
+              child: Text('⚠ ${pending.length} sent request(s) not accepted yet - NOT included: ${pending.map((p) => p.outlet).toSet().join(', ')}',
                   style: const TextStyle(color: Brand.red, fontWeight: FontWeight.bold)),
             ),
-            FilledButton(onPressed: acceptPending, child: const Text('Mark them all as To Do')),
+            FilledButton(onPressed: acceptPending, child: const Text('Accept them all')),
           ]),
         ),
       const SizedBox(height: 6),
@@ -139,7 +152,7 @@ class _ProductionPageState extends State<ProductionPage> {
                     ]),
                     for (final e in tree[d]!.values)
                       DataRow(cells: [
-                        DataCell(Text(e.$1.name)),
+                        DataCell(Text(pname(e.$1.product))),
                         DataCell(Text(e.$1.uom)),
                         for (final sid in shopIds) DataCell(Text((e.$2[sid] ?? 0) > 0 ? fmtQty(e.$2[sid]) : '-')),
                         DataCell(Text(fmtQty(e.$2.values.fold<double>(0.0, (a, b) => a + b)), style: const TextStyle(fontWeight: FontWeight.bold))),

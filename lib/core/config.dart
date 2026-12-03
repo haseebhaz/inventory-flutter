@@ -126,6 +126,18 @@ class Config {
 class Favourites {
   static const _key = 'favourites_v1';
 
+  /// Called after every change (the app saves the user's settings in Odoo).
+  static void Function()? onChange;
+
+  /// Everything (all shops), for the user's settings file.
+  static Future<Map<String, dynamic>> all() => _all();
+
+  /// Replace everything with what came from the user's settings file.
+  static Future<void> replaceAll(Map<String, dynamic> data) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_key, jsonEncode(data));
+  }
+
   static Future<Map<String, dynamic>> _all() async {
     final p = await SharedPreferences.getInstance();
     final raw = p.getString(_key);
@@ -148,6 +160,7 @@ class Favourites {
     a['$outletId'] = items;
     final p = await SharedPreferences.getInstance();
     await p.setString(_key, jsonEncode(a));
+    onChange?.call();
   }
 
   static Future<bool> add(int outletId, Map<String, dynamic> product, [double qty = 0]) async {
@@ -155,7 +168,7 @@ class Favourites {
     if (items.any((i) => i['product_id'] == product['id'])) return false;
     items.add({
       'product_id': product['id'],
-      'name': product['name'],
+      'name': pname(product),
       'code': str(product['default_code']),
       'uom': (product['uom_id'] is List) ? product['uom_id'][1] : '',
       'qty': qty,

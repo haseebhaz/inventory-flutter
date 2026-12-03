@@ -1,4 +1,5 @@
 // Shared app state: settings, signed-in Odoo client, service.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import '../core/config.dart';
 import '../core/odoo_client.dart';
 import '../core/services.dart';
 import '../core/util.dart';
+import 'notifier.dart';
 
 class AppState extends ChangeNotifier {
   final Config cfg;
@@ -17,7 +19,22 @@ class AppState extends ChangeNotifier {
   /// Set by the Request page: open a request there (used by My requests).
   void Function(Chain chain)? openInRequest;
 
-  AppState(this.cfg);
+  /// Set by the Issue page: open a request there (pop-up / bell).
+  Future<void> Function(int pickingId)? openInIssue;
+
+  /// Bell + pop-ups.
+  late final Notifier notifier = Notifier(() => service!, () => isStore, () => myOutlet);
+
+  /// Bumped when the user's own settings arrive from Odoo: screens are rebuilt.
+  int userVersion = 0;
+
+  /// The user's own settings (any device): kept in Odoo, per user.
+  static const userKeys = ['mode', 'outlet_location_id', 'text_scale'];
+  Timer? _userSave;
+
+  AppState(this.cfg) {
+    Favourites.onChange = saveUserSoon;
+  }
 
   bool get signedIn => service != null;
   bool get isStore => cfg.isStore;
@@ -30,7 +47,67 @@ class AppState extends ChangeNotifier {
     client = c;
     _newService();
     notifyListeners();
-    syncShared();
+    _afterSignIn();
+  }
+
+  Future<void> _afterSignIn() async {
+    await syncShared();
+    await syncUser();
+    if (service != null) await notifier.start('${cfg['login']}@${cfg['db']}');
+  }
+
+  /// Apply the signed-in user's own settings and favourites from Odoo (first time: store this
+  /// device's ones for the user).
+  Future<void> syncUser() async {
+    final s = service;
+    if (s == null) return;
+    try {
+      final j = await s.loadUserSettings();
+      if (j == null) {
+        await saveUser();
+        return;
+      }
+      final st = Map<String, dynamic>.from((j['settings'] as Map?) ?? {});
+      var changed = false;
+      for (final k in userKeys) {
+        if (st.containsKey(k) && jsonEncode(cfg.data[k]) != jsonEncode(st[k])) {
+          cfg.data[k] = st[k];
+          changed = true;
+        }
+      }
+      if (j['favourites'] is Map) {
+        final onCh = Favourites.onChange;
+        Favourites.onChange = null; // don't upload what was just downloaded
+        await Favourites.replaceAll(Map<String, dynamic>.from(j['favourites'] as Map));
+        Favourites.onChange = onCh;
+      }
+      if (changed) {
+        await cfg.save();
+        _newService();
+      }
+      userVersion++;
+      notifyListeners();
+    } catch (_) {
+      // keep this device's settings
+    }
+  }
+
+  /// Save this user's settings + favourites in Odoo (used on every device they sign in on).
+  Future<void> saveUser() async {
+    final s = service;
+    if (s == null) return;
+    try {
+      await s.saveUserSettings({
+        'settings': {for (final k in userKeys) k: cfg.data[k]},
+        'favourites': await Favourites.all(),
+        'saved_at': nowUtc(),
+      });
+    } catch (_) {}
+  }
+
+  void saveUserSoon() {
+    _userSave?.cancel();
+    _userSave = Timer(const Duration(seconds: 3), saveUser);
   }
 
   /// New service (clears caches); then ask Odoo which shops this user may see.
@@ -81,6 +158,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    notifier.stop();
     await cfg.forgetPassword();
     await cfg.save();
     client?.close();

@@ -1,5 +1,5 @@
 // Outlet REQUEST screen: scan / search / categories / favourites -> request lines -> review -> send.
-// One pending request per shop: it opens the pending one until the store marks it To Do.
+// One pending request per shop: it opens the pending one until the store accepts it.
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
@@ -153,7 +153,9 @@ class _RequestPageState extends State<RequestPage> {
     toast(context, 'Removed: $n');
   }
 
-  Future<void> productTapped(P? p, {P? fav}) async {
+  /// [exact]: this very variant (a favourite or a line of the request); otherwise a product with
+  /// several variants first asks which one (e.g. Sponge 60x40: Black / White).
+  Future<void> productTapped(P? p, {P? fav, bool exact = false}) async {
     if (p == null) {
       toast(context, 'This item is no longer a shop product in Odoo.');
       return;
@@ -161,6 +163,28 @@ class _RequestPageState extends State<RequestPage> {
     if (readonly) {
       toast(context, 'This request is already accepted by the store. Tap New to start another.');
       return;
+    }
+    if (!exact) {
+      final vs = await s.variantsOf(p);
+      if (vs.length > 1) {
+        if (!mounted) return;
+        final inReq = _inReq;
+        final v = await showDialog<P>(
+            context: context,
+            builder: (c) => SimpleDialog(title: Text('${p['name']}\nChoose the variant'), children: [
+                  for (final x in vs)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(c, x),
+                      child: Row(children: [
+                        Expanded(child: Text(variantOf(x).isEmpty ? pname(x) : variantOf(x), style: const TextStyle(fontSize: 16))),
+                        if (inReq[x['id']] != null)
+                          Text(fmtQty(inReq[x['id']]), style: const TextStyle(fontWeight: FontWeight.bold, color: Brand.blueDark)),
+                      ]),
+                    ),
+                ]));
+        if (v == null) return;
+        p = v;
+      }
     }
     final f = favs.where((x) => x['product_id'] == p['id']).firstOrNull;
     final cur = lines.where((l) => l.product['id'] == p['id']).firstOrNull?.qty;
@@ -194,7 +218,7 @@ class _RequestPageState extends State<RequestPage> {
     setState(() => searchResults = found);
     if (found.isEmpty && mounted) toast(context, "No shop product found for '$text'.");
     if (found.length == 1) {
-      await productTapped(found.first);
+      await productTapped(found.first, exact: true);
       scan.clear();
     }
   }
@@ -228,7 +252,7 @@ class _RequestPageState extends State<RequestPage> {
       final ch = (await s.chains(rootIds: [pend['id'] as int])).first;
       await _openChain(ch,
           st: 'Pending request ${ch.name} (${ch.state}) - add or change items here. '
-              'A new request is possible after the store marks it To Do.');
+              'A new request is possible after the store accepts it.');
       return true;
     } catch (_) {
       return false;
@@ -329,7 +353,7 @@ class _RequestPageState extends State<RequestPage> {
     final p = await s.request(pid!);
     if (!mounted) return;
     if (submit) {
-      await message(context, 'Request', 'Request ${p?.name} sent to the store.\n\nYou can still open it and change it until the store marks it To Do.');
+      await message(context, 'Request', 'Request ${p?.name} sent to the store.\n\nYou can still open it and change it until the store accepts it.');
       await newRequest(confirmDiscard: false);
     } else {
       setState(() => editingId = pid);
@@ -340,7 +364,7 @@ class _RequestPageState extends State<RequestPage> {
   Future<void> _pendingConflict(Rec pend, List<(P, double)> mine) async {
     final ans = await choose(context, 'Request already pending',
         'This shop already has a pending request ${pend['name']} (required ${fmtDt(pend['scheduled_date'], time: false)}).\n\n'
-            'Only one request can be pending until the store marks it To Do. What do you want to do with the lines on screen?',
+            'Only one request can be pending until the store accepts it. What do you want to do with the lines on screen?',
         'Add my lines to it', 'Open it');
     if (ans == null) return;
     final ch = (await s.chains(rootIds: [pend['id'] as int])).first;
@@ -441,7 +465,24 @@ class _RequestPageState extends State<RequestPage> {
   // ------------------------------------------------------------ UI parts
   Map<int, double> get _inReq => {for (final l in lines) l.product['id'] as int: l.qty};
 
-  Widget _productList(List<P> items, {Map<int, String>? info, bool showStar = true}) {
+  /// One row per product: variants of the same product are chosen after tapping it.
+  (List<P>, Map<int, int>) _oneRowPerProduct(List<P> items) {
+    final count = <int, int>{};
+    for (final p in items) {
+      final t = m2oId(p['product_tmpl_id']) ?? -(p['id'] as int);
+      count[t] = (count[t] ?? 0) + 1;
+    }
+    final seen = <int>{};
+    return (items.where((p) => seen.add(m2oId(p['product_tmpl_id']) ?? -(p['id'] as int))).toList(), count);
+  }
+
+  String _variantNote(P p, Map<int, int> count) {
+    final n = count[m2oId(p['product_tmpl_id']) ?? -(p['id'] as int)] ?? 1;
+    return n > 1 ? '$n variants' : '';
+  }
+
+  Widget _productList(List<P> all, {Map<int, String>? info, bool showStar = true}) {
+    final (items, vcount) = _oneRowPerProduct(all);
     final inReq = _inReq;
     final favIds = favs.map((f) => f['product_id']).toSet();
     return ListView.separated(
@@ -453,7 +494,9 @@ class _RequestPageState extends State<RequestPage> {
         return ListTile(
           dense: true,
           title: Text('${showStar && favIds.contains(p['id']) ? '★ ' : ''}${p['name']}'),
-          subtitle: Text([m2oName(p['uom_id']), if (info?[p['id']] != null) info![p['id']]!].where((e) => e.isNotEmpty).join('  ·  ')),
+          subtitle: Text([m2oName(p['uom_id']), _variantNote(p, vcount), if (info?[p['id']] != null) info![p['id']]!]
+              .where((e) => e.isNotEmpty)
+              .join('  ·  ')),
           trailing: q != null ? Text(fmtQty(q), style: const TextStyle(fontWeight: FontWeight.bold, color: Brand.blueDark, fontSize: 16)) : null,
           onTap: () => productTapped(p),
         );
@@ -547,12 +590,12 @@ class _RequestPageState extends State<RequestPage> {
               onTap: () => setState(() => openCats.contains(k) ? openCats.remove(k) : openCats.add(k)),
             ),
             if (openCats.contains(k) || filtering)
-              for (final p in (groups[k]!..sort((a, b) => str(a['name']).toLowerCase().compareTo(str(b['name']).toLowerCase()))))
+              for (final p in _oneRowPerProduct(groups[k]!..sort((a, b) => str(a['name']).toLowerCase().compareTo(str(b['name']).toLowerCase()))).$1)
                 ListTile(
                   dense: true,
                   contentPadding: const EdgeInsets.only(left: 40, right: 12),
                   title: Text('${favIds.contains(p['id']) ? '★ ' : ''}${p['name']}'),
-                  subtitle: Text([m2oName(p['uom_id'])].where((e) => e.isNotEmpty).join('  ·  ')),
+                  subtitle: Text([m2oName(p['uom_id']), _variantNote(p, _oneRowPerProduct(groups[k]!).$2)].where((e) => e.isNotEmpty).join('  ·  ')),
                   trailing: inReq[p['id']] != null
                       ? Text(fmtQty(inReq[p['id']]), style: const TextStyle(fontWeight: FontWeight.bold, color: Brand.blueDark, fontSize: 16))
                       : null,
@@ -581,10 +624,10 @@ class _RequestPageState extends State<RequestPage> {
           final p = favProducts[x.productId];
           return ListTile(
             dense: true,
-            title: Text('${favIds.contains(x.productId) ? '★ ' : ''}${p?['name'] ?? '?'}'),
+            title: Text('${favIds.contains(x.productId) ? '★ ' : ''}${p == null ? '?' : pname(p)}'),
             subtitle: Text('${m2oName(p?['uom_id'])}  ·  requested ${x.count}× · ${fmtQty(x.qty)} in 30 days'),
             trailing: inReq[x.productId] != null ? Text(fmtQty(inReq[x.productId]), style: const TextStyle(fontWeight: FontWeight.bold, color: Brand.blueDark)) : null,
-            onTap: () => productTapped(p),
+            onTap: () => productTapped(p, exact: true),
           );
         },
       );
@@ -604,10 +647,10 @@ class _RequestPageState extends State<RequestPage> {
             ListTile(
               dense: true,
               contentPadding: const EdgeInsets.only(left: 30, right: 12),
-              title: Text('${p['name']}'),
+              title: Text(pname(p)),
               subtitle: Text(m2oName(p['uom_id'])),
               trailing: inReq[p['id']] != null ? Text(fmtQty(inReq[p['id']]), style: const TextStyle(fontWeight: FontWeight.bold, color: Brand.blueDark)) : null,
-              onTap: () => productTapped(p),
+              onTap: () => productTapped(p, exact: true),
             ),
         ],
       ]);
@@ -640,7 +683,7 @@ class _RequestPageState extends State<RequestPage> {
               ]),
               onTap: () {
                 setState(() => favSel = i);
-                productTapped(p, fav: f);
+                productTapped(p, fav: f, exact: true);
               },
               onLongPress: () => setState(() => favSel = i),
             ),
@@ -732,13 +775,13 @@ class _RequestPageState extends State<RequestPage> {
               return KeyEventResult.ignored;
             },
             child: SimpleTable(
-              const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Qty', flex: 2, right: true)],
-              [for (final l in lines) [str(l.product['name']), m2oName(l.product['uom_id']), fmtQty(l.qty)]],
+              const [TCol('Product', flex: 6), TCol('Variant', flex: 2), TCol('UoM', flex: 2), TCol('Qty', flex: 2, right: true)],
+              [for (final l in lines) [str(l.product['name']), variantOf(l.product), m2oName(l.product['uom_id']), fmtQty(l.qty)]],
               colors: [for (final l in lines) l.qty == 0 ? Brand.grey : null],
               selected: selLine,
               onTap: (i) {
                 setState(() => selLine = i);
-                productTapped(lines[i].product);
+                productTapped(lines[i].product, exact: true);
               },
               onLongPress: (i) => setState(() => selLine = i),
             ),

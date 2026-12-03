@@ -1,4 +1,4 @@
-// Outlet receiving: deliveries (one per trip) -> check -> Accept.
+// Outlet receiving: deliveries (one per trip) -> check -> Confirm received.
 import 'package:flutter/material.dart';
 
 import '../core/services.dart';
@@ -46,15 +46,15 @@ class _ReceivePageState extends State<ReceivePage> {
   Future<void> accept() async {
     final p = cur;
     if (p == null || p.state == 'done') return;
-    if (!await confirm(context, 'Accept',
+    if (!await confirm(context, 'Confirm received',
         'Confirm you received all ${p.lines.length} items of ${p.name} in the quantities shown?\n\n'
-        'If something is missing, do NOT accept: call the store first.', yes: 'Accept')) {
+        'If something is missing, do NOT confirm: call the store first.', yes: 'Confirm received')) {
       return;
     }
     final ok = await run(context, () async {
       await s.acceptReceipt(p.id);
       return true;
-    }, title: 'Accept');
+    }, title: 'Confirm received');
     if (ok == true && mounted) toast(context, '${p.name} received into ${p.outlet}.');
     await load();
   }
@@ -78,22 +78,27 @@ class _ReceivePageState extends State<ReceivePage> {
 
   Widget _details() {
     final p = cur;
-    if (p == null) return Center(child: Text('${items.where((x) => x.state != 'done').length} delivery(ies) waiting to be accepted',
+    if (p == null) return Center(child: Text('${items.where((x) => x.state != 'done').length} delivery(ies) waiting for Confirm received',
         style: const TextStyle(color: Brand.muted)));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text('${p.name} from store (${p.ref}) - ${rcvStateLabel[p.state]}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
       const SizedBox(height: 6),
       Expanded(
           child: SimpleTable(const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Issued qty', flex: 2, right: true)],
-              [for (final l in p.lines) [l.name, l.uom, fmtQty(l.requested)]])),
+              [for (final l in p.lines) [pname(l.product), l.uom, fmtQty(l.requested)]])),
       const SizedBox(height: 6),
       Row(children: [
+        OutlinedButton.icon(
+            onPressed: () => viewReport(context, (fmt) => rp.receiptNote(p, str(app.cfg['company_name']))),
+            icon: const Icon(Icons.visibility),
+            label: const Text('View')),
+        const SizedBox(width: 6),
         OutlinedButton.icon(
             onPressed: () => printDialog(context, (fmt) => rp.receiptNote(p, str(app.cfg['company_name'])), app.cfg.print),
             icon: const Icon(Icons.print),
             label: const Text('Print')),
         const Spacer(),
-        FilledButton.icon(onPressed: p.state == 'done' ? null : accept, icon: const Icon(Icons.check), label: const Text('Accept - goods received')),
+        FilledButton.icon(onPressed: p.state == 'done' ? null : accept, icon: const Icon(Icons.check), label: const Text('Confirm received')),
       ]),
     ]);
   }

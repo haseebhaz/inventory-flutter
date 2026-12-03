@@ -18,7 +18,8 @@ class Col {
 class RRow {
   final List<String> cells;
   final bool sub; // indented shop line under a product (thermal production sheet)
-  const RRow(this.cells, {this.sub = false});
+  final bool head; // group heading inside a table (e.g. a department): first cell, bold, full width
+  const RRow(this.cells, {this.sub = false, this.head = false});
 }
 
 class Section {
@@ -60,6 +61,7 @@ class Src {
 
 const reportTypes = {
   'production': 'Production sheet - by department (shop-wise + total)',
+  'picking': 'Picking list - shop wise, by department (accepted requests)',
   'req_total': 'Requests - total wise (all shops)',
   'req_shop': 'Requests - shop wise',
   'req_matrix': 'Requests - product x shop matrix',
@@ -106,7 +108,7 @@ List<_Tot> _productTotals(List<Src> ps, {bool byIssued = false}) {
   return v;
 }
 
-String _item(Line l) => l.name;
+String _item(Line l) => pname(l.product);
 String _q(double v) => fmtQty(v);
 double _sum(Iterable<double> it) => it.fold(0.0, (a, b) => a + b);
 
@@ -116,6 +118,8 @@ Report build(String kind, List<Src> ps, String fmt,
   switch (kind) {
     case 'production':
       return productionSheet(ps, fmt, per, company, departments);
+    case 'picking':
+      return pickingList(ps, fmt, per, company);
     case 'req_total':
       return totals(ps, per, company, issue: false);
     case 'req_shop':
@@ -150,7 +154,7 @@ Report productionSheet(List<Src> ps, String fmt, String per, String company, [Se
         for (final n in shops.values) Col(n, right: true, width: 6), const Col('TOTAL', right: true, width: 7)];
       rows = [
         for (final d in items)
-          RRow([d.line.code, d.line.name, d.line.uom,
+          RRow([d.line.code, _item(d.line), d.line.uom,
             for (final s in shops.keys) (d.byShop[s] ?? 0) > 0 ? _q(d.byShop[s]!) : '-', _q(d.requested)])
       ];
       total = ['', 'Total', '', for (final s in shops.keys) _q(_sum(items.map((d) => d.byShop[s] ?? 0))),
@@ -175,6 +179,47 @@ Report productionSheet(List<Src> ps, String fmt, String per, String company, [Se
       company: company);
 }
 
+/// After production: one page per shop, products under department headings; Picked and Tick
+/// are left blank for the staff who arrange each shop's delivery.
+Report pickingList(List<Src> ps, String fmt, String per, String company) {
+  final byShop = <int?, List<Src>>{};
+  for (final p in ps) {
+    byShop.putIfAbsent(p.outletId, () => []).add(p);
+  }
+  final shopIds = byShop.keys.toList()..sort((a, b) => byShop[a]!.first.outlet.compareTo(byShop[b]!.first.outlet));
+  final box = fmt == 'a4' ? '\u2610' : '[ ]';
+  const cols = [Col('Product'), Col('Variant', width: 10), Col('Demand', right: true, width: 7),
+    Col('Picked', right: true, width: 8), Col('Tick', width: 4), Col('UoM', width: 5)];
+  final sections = <Section>[];
+  for (final sid in shopIds) {
+    final reqs = byShop[sid]!;
+    final agg = <int, (Line, double)>{};
+    for (final p in reqs) {
+      for (final l in p.lines) {
+        if (l.requested <= 0) continue;
+        final e = agg[l.productId];
+        agg[l.productId] = (l, (e?.$2 ?? 0) + l.requested);
+      }
+    }
+    final byDept = <String, List<(Line, double)>>{};
+    for (final e in agg.values) {
+      byDept.putIfAbsent(e.$1.department, () => []).add(e);
+    }
+    final rows = <RRow>[];
+    for (final d in byDept.keys.toList()..sort()) {
+      rows.add(RRow([d, '', '', '', '', ''], head: true));
+      final items = byDept[d]!..sort((a, b) => a.$1.name.toLowerCase().compareTo(b.$1.name.toLowerCase()));
+      for (final (l, q) in items) {
+        rows.add(RRow([l.name, l.variant, _q(q), '', box, l.uom]));
+      }
+    }
+    sections.add(Section('SHOP: ${reqs.first.outlet}', cols, rows,
+        meta: [('Requests', reqs.map((p) => p.name).join(', ')), ('Items', '${agg.length}')],
+        pageBreak: sections.isNotEmpty, cutAfter: true, signatures: ['Picked by', 'Checked by']));
+  }
+  return Report('PICKING LIST', [('Required date', per)], sections, company: company);
+}
+
 Report totals(List<Src> ps, String per, String company, {required bool issue}) {
   final items = _productTotals(ps);
   List<Col> cols;
@@ -184,14 +229,14 @@ Report totals(List<Src> ps, String per, String company, {required bool issue}) {
   if (issue) {
     cols = [const Col('Code', width: 6, a4Only: true), const Col('Product'), const Col('UoM', width: 5),
       const Col('Req', right: true, width: 6), const Col('Issued', right: true, width: 7), const Col('Diff', right: true, width: 6)];
-    rows = [for (final d in items) RRow([d.line.code, d.line.name, d.line.uom, _q(d.requested), _q(d.issued), _q(d.issued - d.requested)])];
+    rows = [for (final d in items) RRow([d.line.code, _item(d.line), d.line.uom, _q(d.requested), _q(d.issued), _q(d.issued - d.requested)])];
     final tr = _sum(items.map((d) => d.requested)), ti = _sum(items.map((d) => d.issued));
     total = ['', 'TOTAL', '', _q(tr), _q(ti), _q(ti - tr)];
     title = 'ISSUE SUMMARY - TOTAL WISE';
   } else {
     cols = [const Col('Code', width: 6, a4Only: true), const Col('Product'), const Col('UoM', width: 5),
       const Col('Dept', width: 10, a4Only: true), const Col('Qty', right: true, width: 8)];
-    rows = [for (final d in items) RRow([d.line.code, d.line.name, d.line.uom, d.line.department, _q(d.requested)])];
+    rows = [for (final d in items) RRow([d.line.code, _item(d.line), d.line.uom, d.line.department, _q(d.requested)])];
     total = ['', 'TOTAL', '', '', _q(_sum(items.map((d) => d.requested)))];
     title = 'REQUEST SUMMARY - TOTAL WISE';
   }
@@ -221,12 +266,12 @@ Report shopWise(List<Src> ps, String per, String company, {required bool issue})
     if (issue) {
       cols = [const Col('Code', width: 6, a4Only: true), const Col('Product'), const Col('UoM', width: 5),
         const Col('Req', right: true, width: 6), const Col('Issued', right: true, width: 7), const Col('Diff', right: true, width: 6)];
-      rows = [for (final d in items) RRow([d.line.code, d.line.name, d.line.uom, _q(d.requested), _q(d.issued), _q(d.issued - d.requested)])];
+      rows = [for (final d in items) RRow([d.line.code, _item(d.line), d.line.uom, _q(d.requested), _q(d.issued), _q(d.issued - d.requested)])];
       total = ['', 'TOTAL', '', _q(tr), _q(ti), _q(ti - tr)];
     } else {
       cols = [const Col('Code', width: 6, a4Only: true), const Col('Product'), const Col('UoM', width: 5),
         const Col('Req', right: true, width: 6), const Col('Issued', right: true, width: 7)];
-      rows = [for (final d in items) RRow([d.line.code, d.line.name, d.line.uom, _q(d.requested), d.issued > 0 ? _q(d.issued) : '-'])];
+      rows = [for (final d in items) RRow([d.line.code, _item(d.line), d.line.uom, _q(d.requested), d.issued > 0 ? _q(d.issued) : '-'])];
       total = ['', 'TOTAL', '', _q(tr), _q(ti)];
     }
     final refs = picks.map((p) => '${p.name} (${p.state})').join(', ');
@@ -247,7 +292,7 @@ Report matrix(List<Src> ps, String fmt, String per, String company) {
     for (final n in shops.values) Col(n, right: true, width: 6), const Col('TOTAL', right: true, width: 7)];
   final rows = [
     for (final d in items)
-      RRow([d.line.code, d.line.name, d.line.uom, d.line.department,
+      RRow([d.line.code, _item(d.line), d.line.uom, d.line.department,
         for (final s in shops.keys) (d.byShop[s] ?? 0) > 0 ? _q(d.byShop[s]!) : '-', _q(d.requested)])
   ];
   final total = ['', 'TOTAL', '', '', for (final s in shops.keys) _q(_sum(items.map((d) => d.byShop[s] ?? 0))),
@@ -261,7 +306,7 @@ Report dispatch(List<Src> ps, String per, String company, {String driver = '', S
   for (final picks in byShop.values) {
     final items = _productTotals(picks, byIssued: true);
     const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5), Col('Qty', right: true, width: 8)];
-    final rows = [for (final d in items) if (d.issued > 0) RRow([d.line.code, d.line.name, d.line.uom, _q(d.issued)])];
+    final rows = [for (final d in items) if (d.issued > 0) RRow([d.line.code, _item(d.line), d.line.uom, _q(d.issued)])];
     final total = ['', 'TOTAL (${rows.length} items)', '', _q(_sum(items.map((d) => d.issued)))];
     final reqs = (picks.map((p) => p.rootName.isNotEmpty ? p.rootName : p.name).toSet().toList()..sort()).join(', ');
     final meta = [
@@ -341,7 +386,7 @@ Report issueSheet(String outlet, String request, int tripNo, String scheduled, b
     String company, {int? run, String requestedBy = ''}) {
   const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5),
     Col('Req', right: true, width: 6), Col('Issued', right: true, width: 7)];
-  final lines = [for (final r in rows) RRow([r.code, r.name + (r.extra ? ' (extra)' : ''), r.uom, _q(r.req), r.iss > 0 ? _q(r.iss) : '-'])];
+  final lines = [for (final r in rows) RRow([r.code, pname(r.product) + (r.extra ? ' (extra)' : ''), r.uom, _q(r.req), r.iss > 0 ? _q(r.iss) : '-'])];
   final total = ['', 'TOTAL (${rows.length} items)', '', _q(_sum(rows.map((r) => r.req))), _q(_sum(rows.map((r) => r.iss)))];
   final meta = [('Request', request), ('Trip', '$tripNo'), ('Required', fmtDt(scheduled, time: false) + (late ? '  LATE' : ''))];
   if (run != null) meta.add(('Vehicle run', '$run'));
@@ -353,7 +398,7 @@ Report issueSheet(String outlet, String request, int tripNo, String scheduled, b
 Report requestReview(String outlet, String required, String note, List<(Map<String, dynamic>, double)> lines, String company,
     {bool late = false, String status = 'NOT YET SENT', String ref = '', String requestedBy = ''}) {
   const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5), Col('Qty', right: true, width: 8)];
-  final rows = [for (final (p, q) in lines) RRow([str(p['default_code']), str(p['name']), m2oName(p['uom_id']), _q(q)])];
+  final rows = [for (final (p, q) in lines) RRow([str(p['default_code']), pname(p), m2oName(p['uom_id']), _q(q)])];
   final total = ['', 'TOTAL (${rows.length} items)', '', _q(_sum(lines.map((l) => l.$2)))];
   final meta = [('Shop', outlet), ('Required', required + (late ? '   LATE ORDER' : '')), ('Status', status)];
   if (ref.isNotEmpty) meta.insert(0, ('Request', ref));
@@ -365,7 +410,7 @@ Report requestReview(String outlet, String required, String note, List<(Map<Stri
 
 Report receiptNote(Picking rc, String company) {
   const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5), Col('Qty', right: true, width: 8)];
-  final rows = [for (final l in rc.lines) RRow([l.code, l.name, l.uom, _q(l.requested)])];
+  final rows = [for (final l in rc.lines) RRow([l.code, _item(l), l.uom, _q(l.requested)])];
   final total = ['', 'TOTAL', '', _q(_sum(rc.lines.map((l) => l.requested)))];
   return Report('GOODS RECEIVED NOTE', [
     ('Shop', rc.outlet), ('Receipt', rc.name), ('Issue ref', rc.ref), ('Status', rc.state == 'done' ? 'Received' : 'Pending'),

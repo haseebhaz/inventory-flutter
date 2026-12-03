@@ -56,6 +56,18 @@ class _IssuePageState extends State<IssuePage> {
   @override
   void initState() {
     super.initState();
+    // the new-request pop-up and the bell open a request here
+    app.openInIssue = (int id) async {
+      if (cur?.p?.id != id) {
+        await load();
+        final i = reqs.indexWhere((p) => p.id == id);
+        if (i >= 0) {
+          await open(i);
+        } else if (mounted) {
+          toast(context, 'That request is no longer open (accepted / issued already?).');
+        }
+      }
+    };
     WidgetsBinding.instance.addPostFrameCallback((_) => load());
   }
 
@@ -202,9 +214,12 @@ class _IssuePageState extends State<IssuePage> {
       toast(context, 'Select a NEW request in the list.');
       return;
     }
-    final n = await run(context, () => s.markTodo([p.id]), title: 'Mark as To Do');
-    if (n != null && mounted) toast(context, '$n request marked To Do - the shop can no longer edit it');
+    final n = await run(context, () => s.markTodo([p.id]), title: 'Accept');
+    if (n != null && mounted) toast(context, 'Accepted - the shop is notified and can no longer edit it');
+    final id = p.id;
     await load();
+    final i = reqs.indexWhere((x) => x.id == id);
+    if (i >= 0) await open(i);
   }
 
   Future<void> markAllTodo() async {
@@ -213,11 +228,11 @@ class _IssuePageState extends State<IssuePage> {
       toast(context, 'No NEW requests (tap Load requests to refresh).');
       return;
     }
-    if (!await confirm(context, 'Mark as To Do',
+    if (!await confirm(context, 'Accept',
         'Accept all ${news.length} NEW request(s)?\n${news.map((p) => '  ${p.outlet} - ${p.name}').join('\n')}\n\nThe shops can no longer edit them after this.')) {
       return;
     }
-    await run(context, () => s.markTodo(news.map((p) => p.id).toList()), title: 'Mark as To Do');
+    await run(context, () => s.markTodo(news.map((p) => p.id).toList()), title: 'Accept');
     await load();
   }
 
@@ -232,15 +247,13 @@ class _IssuePageState extends State<IssuePage> {
     await load();
   }
 
-  void printSheet() {
+  void printSheet({bool view = false}) {
     final c = cur;
     if (c == null) return;
     final company = str(app.cfg['company_name']);
-    printDialog(
-        context,
-        (fmt) => rp.issueSheet(c.outlet, c.p?.rootName ?? 'no request', c.p?.tripNo ?? 1, c.p?.scheduledDate ?? nowUtc(), c.p?.late ?? false,
-            rows, company, run: vRun, requestedBy: c.p?.requestedBy ?? ''),
-        app.cfg.print);
+    rp.Report b(String fmt) => rp.issueSheet(c.outlet, c.p?.rootName ?? 'no request', c.p?.tripNo ?? 1,
+        c.p?.scheduledDate ?? nowUtc(), c.p?.late ?? false, rows, company, run: vRun, requestedBy: c.p?.requestedBy ?? '');
+    view ? viewReport(context, b) : printDialog(context, b, app.cfg.print);
   }
 
   Future<void> validate() async {
@@ -309,8 +322,7 @@ class _IssuePageState extends State<IssuePage> {
           SizedBox(width: 160, child: DateField('From', from, (d) => setState(() => from = d))),
           SizedBox(width: 160, child: DateField('To', to, (d) => setState(() => to = d))),
           FilledButton(onPressed: load, child: const Text('Load requests')),
-          OutlinedButton(onPressed: markSelectedTodo, child: const Text('Mark as To Do')),
-          OutlinedButton(onPressed: markAllTodo, child: const Text('Mark all NEW as To Do')),
+          OutlinedButton(onPressed: markAllTodo, child: const Text('Accept all NEW')),
         ]),
         const SizedBox(height: 6),
         ShopChips(s.outlets(), shops, (v) => setState(() => shops = v)),
@@ -331,7 +343,7 @@ class _IssuePageState extends State<IssuePage> {
                   '  ·  ${p.lines.length} lines${p.requestedBy.isNotEmpty ? '  ·  by ${p.requestedBy}' : ''}${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
               trailing: Wrap(spacing: 4, children: [
                 if (p.late) statusChip('LATE', Brand.orange),
-                statusChip(isNew ? 'NEW ${fmtDt(p.sentAt)}' : 'To Do', isNew ? Brand.newBlue : const Color(0xFFE8EEF8)),
+                statusChip(isNew ? 'NEW${p.sentAt != null ? ' ${fmtDt(p.sentAt)}' : ''}' : 'Accepted', isNew ? Brand.newBlue : const Color(0xFFE8EEF8)),
               ]),
               onTap: () => open(i),
             ),
@@ -342,11 +354,11 @@ class _IssuePageState extends State<IssuePage> {
   Widget _detail() {
     final c = cur;
     final head = c == null
-        ? '${reqs.length} open requests${reqs.any((p) => p.state == 'draft') ? ' - ${reqs.where((p) => p.state == 'draft').length} NEW (shops can still edit them until you Mark as To Do)' : ''}'
+        ? '${reqs.length} open requests${reqs.any((p) => p.state == 'draft') ? ' - ${reqs.where((p) => p.state == 'draft').length} NEW (shops can still edit them until you Accept)' : ''}'
         : c.p == null
             ? '${c.outlet}  -  ISSUE WITHOUT REQUEST'
             : '${c.outlet}  -  request ${c.p!.rootName}  -  trip ${c.p!.tripNo}  (required ${fmtDt(c.p!.scheduledDate, time: false)})'
-                '${c.p!.late ? '   LATE' : ''}${c.isNew ? '   NEW - not To Do yet' : ''}';
+                '${c.p!.late ? '   LATE' : ''}${c.isNew ? '   NEW - not accepted yet' : ''}';
     final runs = (app.cfg['vehicle_runs'] as num?)?.toInt() ?? 3;
     final done = rows.where((r) => r.iss > 0).length;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -397,10 +409,10 @@ class _IssuePageState extends State<IssuePage> {
       const SizedBox(height: 6),
       Expanded(
         child: SimpleTable(const [
-          TCol('Product', flex: 6), TCol('Dept', flex: 2), TCol('UoM', flex: 2),
+          TCol('Product', flex: 6), TCol('Variant', flex: 2), TCol('Dept', flex: 2), TCol('UoM', flex: 2),
           TCol('To deliver', flex: 2, right: true), TCol('Issued', flex: 2, right: true),
         ], [
-          for (final r in rows) [r.name + (r.extra ? '  (extra)' : ''), r.dept, r.uom, fmtQty(r.req), fmtQty(r.iss)]
+          for (final r in rows) [r.name + (r.extra ? '  (extra)' : ''), variantOf(r.product), r.dept, r.uom, fmtQty(r.req), fmtQty(r.iss)]
         ], colors: [for (final r in rows) _rowColor(r)], selected: selRow, onTap: tapRow),
       ),
       const SizedBox(height: 4),
@@ -422,22 +434,29 @@ class _IssuePageState extends State<IssuePage> {
                   }
                 }),
             child: const Text('Clear issued')),
+        OutlinedButton.icon(onPressed: () => printSheet(view: true), icon: const Icon(Icons.visibility, size: 18), label: const Text('View')),
         OutlinedButton(onPressed: printSheet, child: const Text('Print issue sheet')),
-        OutlinedButton(onPressed: closeBalance, child: const Text('Close balance')),
-        FilledButton(onPressed: cur == null ? null : validate, child: const Text('Validate issue')),
+        if (cur?.isNew == true)
+          FilledButton.icon(onPressed: markSelectedTodo, icon: const Icon(Icons.check), label: const Text('Accept'))
+        else ...[
+          OutlinedButton(onPressed: closeBalance, child: const Text('Close balance')),
+          FilledButton(onPressed: cur == null ? null : validate, child: const Text('Validate issue')),
+        ],
       ]),
     ]);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (isWide(context)) {
+    if (cur == null && isWide(context)) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _filters(),
         const SizedBox(height: 8),
-        SizedBox(height: 210, child: _list()),
-        const SizedBox(height: 8),
-        Expanded(child: Panel(child: _detail())),
+        Expanded(child: _list()),
+        Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+                onPressed: () => findProduct(), icon: const Icon(Icons.add), label: const Text('Issue without request'))),
       ]);
     }
     if (cur == null) {
@@ -461,7 +480,7 @@ class _IssuePageState extends State<IssuePage> {
               },
               icon: const Icon(Icons.arrow_back),
               label: const Text('Requests'))),
-      Expanded(child: _detail()),
+      Expanded(child: isWide(context) ? Panel(child: _detail()) : _detail()),
     ]);
   }
 }

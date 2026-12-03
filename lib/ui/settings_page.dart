@@ -105,6 +105,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ..clear()
       ..addAll(c);
     await widget.app.cfg.save();
+    await widget.app.saveUser(); // this user's mode / shop / text size follow them to every device
     if (share) {
       final ok = await run(context, () async {
         await widget.app.service!.saveShared(widget.app.cfg.data);

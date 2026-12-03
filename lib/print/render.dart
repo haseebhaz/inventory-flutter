@@ -74,9 +74,14 @@ List<pw.Widget> _section(Section s, {required bool a4}) {
       if (s.rows.isEmpty)
         pw.TableRow(children: [for (var j = 0; j < idx.length; j++) cell(j == 0 ? 'No items' : '', j)]),
       for (final r in s.rows)
-        pw.TableRow(children: [
-          for (var j = 0; j < idx.length; j++) cell(r.sub ? (j < r.cells.length ? r.cells[j] : '') : r.cells[idx[j]], j, sub: r.sub)
-        ]),
+        if (r.head)
+          pw.TableRow(decoration: pw.BoxDecoration(color: a4 ? PdfColors.grey200 : null), children: [
+            for (var j = 0; j < idx.length; j++) cell(j == 0 ? r.cells.first : '', j, bold: true)
+          ])
+        else
+          pw.TableRow(children: [
+            for (var j = 0; j < idx.length; j++) cell(r.sub ? (j < r.cells.length ? r.cells[j] : '') : r.cells[idx[j]], j, sub: r.sub)
+          ]),
       if (s.total != null)
         pw.TableRow(
             decoration: pw.BoxDecoration(
@@ -235,6 +240,10 @@ Uint8List escposText(Report r, {int chars = 48, bool cut = true}) {
       }
       out..addAll(_boldOff)..addAll(_enc('${'-' * chars}\n'));
       for (final row in s.rows) {
+        if (row.head) {
+          out..addAll(_boldOn)..addAll(_enc('${row.cells.first}\n'))..addAll(_boldOff);
+          continue;
+        }
         var cells = row.cells;
         if (row.sub) {
           final full = List<String>.filled(s.columns.length, '');
@@ -320,6 +329,10 @@ String plainText(Report r, {int chars = 42}) {
         b.writeln('$k: $v');
       }
       for (final row in s.rows) {
+        if (row.head) {
+          b.writeln('_${row.cells.first}_');
+          continue;
+        }
         b.writeln(row.sub ? row.cells.join(' ') : [for (final i in idx) row.cells[i]].where((c) => c.isNotEmpty).join('  '));
       }
       if (s.total != null) b.writeln([for (final i in idx) s.total![i]].where((c) => c.isNotEmpty).join('  '));

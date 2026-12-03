@@ -199,7 +199,7 @@ Future<QtyResult?> askQty(BuildContext context, Map<String, dynamic> p,
               content: SizedBox(
                 width: 380,
                 child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(str(p['name']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  Text(pname(p), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
                   Text([if (cat.isNotEmpty) cat.last].where((e) => e.isNotEmpty).join(' · '),
                       style: const TextStyle(color: Brand.muted)),
@@ -303,7 +303,7 @@ class _ProductPickerState extends State<_ProductPicker> {
             const SizedBox(height: 8),
             Expanded(
               child: SimpleTable(const [TCol('Product', flex: 6), TCol('UoM', flex: 2)],
-                  [for (final p in items) [str(p['name']), m2oName(p['uom_id'])]],
+                  [for (final p in items) [pname(p), m2oName(p['uom_id'])]],
                   selected: sel, onTap: (i) => Navigator.pop(context, items[i])),
             ),
           ]),
@@ -332,6 +332,13 @@ Future<void> printDialog(BuildContext context, Report Function(String fmt) build
         showDragHandle: true,
         builder: (c) => SafeArea(
               child: Wrap(children: [
+                ListTile(
+                    leading: const Icon(Icons.visibility),
+                    title: const Text('View (how it will print)'),
+                    onTap: () {
+                      Navigator.pop(c);
+                      viewReport(context, build);
+                    }),
                 ListTile(
                     leading: const Icon(Icons.receipt_long),
                     title: const Text('Print 80mm thermal'),
@@ -363,18 +370,6 @@ Future<void> printDialog(BuildContext context, Report Function(String fmt) build
                       await run(context, () => prn.savePdf(build('thermal'), a4: false, pc: pc), title: 'PDF');
                     }),
                 ListTile(
-                    leading: const Icon(Icons.visibility),
-                    title: const Text('Preview'),
-                    onTap: () {
-                      Navigator.pop(c);
-                      Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => Scaffold(
-                                  appBar: AppBar(title: const Text('Preview')),
-                                  body: PdfPreview(build: (_) => pdfA4(build('a4')), canChangePageFormat: false))));
-                    }),
-                ListTile(
                     leading: const Icon(Icons.copy),
                     title: const Text('Copy as text (WhatsApp…)'),
                     onTap: () async {
@@ -384,6 +379,14 @@ Future<void> printDialog(BuildContext context, Report Function(String fmt) build
                     }),
               ]),
             ));
+
+/// See a report exactly as it prints (A4), with Print / Share in the viewer.
+Future<void> viewReport(BuildContext context, Report Function(String fmt) build) => Navigator.push(
+    context,
+    MaterialPageRoute(
+        builder: (_) => Scaffold(
+            appBar: AppBar(title: Text(build('a4').title)),
+            body: PdfPreview(build: (_) => pdfA4(build('a4')), canChangePageFormat: false, canDebug: false))));
 
 /// "Done" message with direct Print 80mm / Print A4 / more options.
 Future<void> doneDialog(BuildContext context, String title, String text, Report Function(String) build,
@@ -395,6 +398,7 @@ Future<void> doneDialog(BuildContext context, String title, String text, Report 
               content: Text(text),
               actions: [
                 TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+                OutlinedButton(onPressed: () => viewReport(context, build), child: const Text('View')),
                 OutlinedButton(
                     onPressed: () {
                       Navigator.pop(c);

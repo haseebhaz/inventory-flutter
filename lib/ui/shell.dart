@@ -1,6 +1,7 @@
 // Adaptive app shell: dark sidebar + header on PC / tablet, bottom tabs on phones.
 import 'dart:async';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
@@ -10,6 +11,7 @@ import 'app_state.dart';
 import 'common.dart';
 import 'issue_page.dart';
 import 'my_requests_page.dart';
+import 'notifier.dart';
 import 'production_page.dart';
 import 'receive_page.dart';
 import 'reports_page.dart';
@@ -36,10 +38,14 @@ class _ShellState extends State<Shell> {
   AppState get app => widget.app;
   final _keys = <String, GlobalKey>{};
   Timer? _updTimer;
+  int _uv = -1;
+  bool _popupOpen = false;
+  final _player = AudioPlayer();
 
   @override
   void initState() {
     super.initState();
+    app.notifier.addListener(_onNotes);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) checkUpdates(context);
     });
@@ -51,7 +57,117 @@ class _ShellState extends State<Shell> {
   @override
   void dispose() {
     _updTimer?.cancel();
+    app.notifier.removeListener(_onNotes);
+    _player.dispose();
     super.dispose();
+  }
+
+  // ------------------------------------------------------------ notifications
+  void _onNotes() {
+    if (!mounted) return;
+    setState(() {});
+    if (!_popupOpen && app.isStore && app.notifier.popups.isNotEmpty) _popup();
+  }
+
+  int _pageIndex(String title) => _pages().indexWhere((p) => p.title == title);
+
+  Future<void> _openNote(Note n) async {
+    if (n.kind == 'new') {
+      final i = _pageIndex('Issue');
+      if (i >= 0) setState(() => app.go(i));
+      await app.openInIssue?.call(n.pickingId);
+    } else if (n.kind == 'received') {
+      final i = _pageIndex(app.isStore ? 'Reports' : 'Receiving');
+      if (i >= 0) setState(() => app.go(i));
+    } else {
+      final i = _pageIndex(n.kind == 'issued' ? 'Receiving' : 'My requests');
+      if (i >= 0) setState(() => app.go(i));
+    }
+  }
+
+  /// New shop request: rings until someone presses Open or Later.
+  Future<void> _popup() async {
+    _popupOpen = true;
+    while (mounted && app.notifier.popups.isNotEmpty) {
+      final n = app.notifier.popups.removeAt(0);
+      try {
+        await _player.setReleaseMode(ReleaseMode.loop);
+        await _player.play(AssetSource('sounds/alert.wav'));
+      } catch (_) {}
+      if (!mounted) break;
+      final open = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (c) => AlertDialog(
+          icon: const Icon(Icons.notifications_active, color: Brand.blue, size: 40),
+          title: Text(n.title),
+          content: Text('${n.body}\n\nOpen it to Accept and Print.', style: const TextStyle(fontSize: 16)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Later')),
+            FilledButton.icon(onPressed: () => Navigator.pop(c, true), icon: const Icon(Icons.open_in_new), label: const Text('Open')),
+          ],
+        ),
+      );
+      try {
+        await _player.stop();
+      } catch (_) {}
+      n.read = true;
+      if (open == true) await _openNote(n);
+    }
+    _popupOpen = false;
+  }
+
+  Widget _bell({Color? color}) {
+    final u = app.notifier.unread;
+    return IconButton(
+      tooltip: 'Notifications',
+      onPressed: _openBell,
+      icon: Badge(isLabelVisible: u > 0, label: Text('$u'), child: Icon(Icons.notifications_outlined, color: color)),
+    );
+  }
+
+  Future<void> _openBell() async {
+    final notes = [...app.notifier.notes];
+    final n = await showDialog<Note>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Notifications'),
+        content: SizedBox(
+          width: 480,
+          height: 420,
+          child: notes.isEmpty
+              ? const Center(child: Text('Nothing new.', style: TextStyle(color: Brand.muted)))
+              : ListView.separated(
+                  itemCount: notes.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final x = notes[i];
+                    return ListTile(
+                      dense: true,
+                      tileColor: x.read ? null : const Color(0xFFEFF5FF),
+                      leading: Icon(switch (x.kind) {
+                        'new' => Icons.add_box_outlined,
+                        'accepted' => Icons.check_circle_outline,
+                        'issued' => Icons.local_shipping_outlined,
+                        'short' => Icons.warning_amber_outlined,
+                        _ => Icons.move_to_inbox_outlined,
+                      }),
+                      title: Text(x.title, style: TextStyle(fontWeight: x.read ? FontWeight.normal : FontWeight.bold)),
+                      subtitle: Text('${x.body}\n${fmtDt(x.at)}'),
+                      isThreeLine: true,
+                      onTap: () => Navigator.pop(c, x),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(onPressed: () => app.notifier.clearAll().then((_) => Navigator.pop(c)), child: const Text('Clear all')),
+          FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+        ],
+      ),
+    );
+    await app.notifier.markAllRead();
+    if (n != null) await _openNote(n);
   }
 
   List<PageDef> _pages() {
@@ -121,6 +237,10 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
+    if (_uv != app.userVersion) {
+      _uv = app.userVersion;
+      _keys.clear(); // the user's own settings / favourites arrived: rebuild the screens
+    }
     final pages = _pages();
     if (app.pageIndex >= pages.length) app.pageIndex = 0;
     final current = pages[app.pageIndex];
@@ -179,6 +299,8 @@ class _ShellState extends State<Shell> {
                 child: Row(children: [
                   Text(current.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
                   const Spacer(),
+                  _bell(color: Brand.navy),
+                  const SizedBox(width: 6),
                   const Icon(Icons.person_outline, size: 18, color: Brand.muted),
                   const SizedBox(width: 4),
                   Text('${app.cfg['login']} @ ${app.cfg['db']}', style: const TextStyle(color: Brand.muted)),
@@ -212,6 +334,7 @@ class _ShellState extends State<Shell> {
           Flexible(child: Text(current.title, overflow: TextOverflow.ellipsis)),
         ]),
         actions: [
+          _bell(),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             onSelected: (v) {

@@ -54,3 +54,18 @@ String fmtQty(num? q) {
 }
 
 DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+/// Variant text of a product ("Black" for "Sponge 60x40 (Black)"), or ''.
+String variantOf(Map p) {
+  final dn = str(p['display_name']), n = str(p['name']);
+  final i = dn.lastIndexOf('(');
+  if (n.isEmpty || i < 0 || !dn.endsWith(')')) return '';
+  if (!dn.substring(0, i).trim().endsWith(n)) return '';
+  return dn.substring(i + 1, dn.length - 1).trim();
+}
+
+/// Product name with its variant: "Sponge 60x40 - Black".
+String pname(Map p) {
+  final v = variantOf(p);
+  return v.isEmpty ? str(p['name']) : '${str(p['name'])} - $v';
+}
