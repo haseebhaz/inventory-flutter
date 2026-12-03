@@ -35,6 +35,7 @@ class _ProductionPageState extends State<ProductionPage> {
   bool inclIssued = false;
   List<Picking> data = [], pending = [];
   Set<String> depts = {}, chosen = {};
+  final Set<String> _offDepts = {}; // departments the user switched off (kept when loading again)
 
   Future<void> load() async {
     _addNewShops();
@@ -45,7 +46,7 @@ class _ProductionPageState extends State<ProductionPage> {
       pending = r.where((p) => p.state == 'draft' && p.sent).toList();
       data = r.where((p) => p.state != 'draft' && !p.awaitingShop).toList();
       depts = {for (final p in data) for (final l in p.lines) l.department};
-      chosen = {...depts};
+      chosen = {for (final d in depts) if (!_offDepts.contains(d)) d};
     });
   }
 
@@ -58,6 +59,10 @@ class _ProductionPageState extends State<ProductionPage> {
   rp.Report Function(String)? _builder(String kind) {
     if (data.isEmpty) {
       toast(context, 'Load data first.');
+      return null;
+    }
+    if (chosen.isEmpty) {
+      toast(context, 'Choose at least one department.');
       return null;
     }
     final company = str(app.cfg['company_name']);
@@ -119,13 +124,33 @@ class _ProductionPageState extends State<ProductionPage> {
         ),
       const SizedBox(height: 6),
       if (depts.isNotEmpty)
-        Wrap(spacing: 6, children: [
-          const Text('Print departments: '),
+        Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text('Departments: '),
+          TextButton(
+              onPressed: () => setState(() {
+                    chosen = {...depts};
+                    _offDepts.clear();
+                  }),
+              child: const Text('All')),
+          TextButton(
+              onPressed: () => setState(() {
+                    chosen = {};
+                    _offDepts.addAll(depts);
+                  }),
+              child: const Text('None')),
           for (final d in deptKeys)
             FilterChip(
                 label: Text(d),
                 selected: chosen.contains(d),
-                onSelected: (v) => setState(() => v ? chosen.add(d) : chosen.remove(d))),
+                onSelected: (v) => setState(() {
+                      if (v) {
+                        chosen.add(d);
+                        _offDepts.remove(d);
+                      } else {
+                        chosen.remove(d);
+                        _offDepts.add(d);
+                      }
+                    })),
         ]),
       const SizedBox(height: 6),
       Expanded(
@@ -143,7 +168,7 @@ class _ProductionPageState extends State<ProductionPage> {
                   const DataColumn(label: Text('TOTAL'), numeric: true),
                 ],
                 rows: [
-                  for (final d in deptKeys) ...[
+                  for (final d in deptKeys.where(chosen.contains)) ...[
                     DataRow(color: const WidgetStatePropertyAll(Color(0xFFEFF3FA)), cells: [
                       DataCell(Text(d, style: const TextStyle(fontWeight: FontWeight.bold))),
                       const DataCell(Text('')),

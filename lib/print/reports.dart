@@ -119,7 +119,7 @@ Report build(String kind, List<Src> ps, String fmt,
     case 'production':
       return productionSheet(ps, fmt, per, company, departments);
     case 'picking':
-      return pickingList(ps, fmt, per, company);
+      return pickingList(ps, fmt, per, company, departments);
     case 'req_total':
       return totals(ps, per, company, issue: false);
     case 'req_shop':
@@ -181,7 +181,7 @@ Report productionSheet(List<Src> ps, String fmt, String per, String company, [Se
 
 /// After production: one page per shop, products under department headings; Picked and Tick
 /// are left blank for the staff who arrange each shop's delivery.
-Report pickingList(List<Src> ps, String fmt, String per, String company) {
+Report pickingList(List<Src> ps, String fmt, String per, String company, [Set<String>? departments]) {
   final byShop = <int?, List<Src>>{};
   for (final p in ps) {
     byShop.putIfAbsent(p.outletId, () => []).add(p);
@@ -197,10 +197,12 @@ Report pickingList(List<Src> ps, String fmt, String per, String company) {
     for (final p in reqs) {
       for (final l in p.lines) {
         if (l.requested <= 0) continue;
+        if (departments != null && departments.isNotEmpty && !departments.contains(l.department)) continue;
         final e = agg[l.productId];
         agg[l.productId] = (l, (e?.$2 ?? 0) + l.requested);
       }
     }
+    if (agg.isEmpty) continue;
     final byDept = <String, List<(Line, double)>>{};
     for (final e in agg.values) {
       byDept.putIfAbsent(e.$1.department, () => []).add(e);

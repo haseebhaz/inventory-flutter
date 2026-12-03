@@ -149,9 +149,21 @@ class _IssuePageState extends State<IssuePage> {
     setQty == null ? _apply(rows.length - 1, qty) : _apply(rows.length - 1, setQty, set: true);
   }
 
+  /// Typed text filters the lines as you type (name, variant, code or barcode; every word must match).
+  String filter = '';
+  List<int> get _visible {
+    final words = filter.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return [for (var i = 0; i < rows.length; i++) i];
+    return [
+      for (var i = 0; i < rows.length; i++)
+        if (words.every((w) => '${rows[i].name} ${variantOf(rows[i].product)} ${rows[i].code} ${rows[i].barcode}'.toLowerCase().contains(w))) i
+    ];
+  }
+
   Future<void> scanEntered() async {
     final text = scan.text.trim();
     scan.clear();
+    setState(() => filter = '');
     if (text.isEmpty || cur == null) return;
     for (var i = 0; i < rows.length; i++) {
       if (text == rows[i].barcode || text == rows[i].code) {
@@ -361,6 +373,7 @@ class _IssuePageState extends State<IssuePage> {
                 '${c.p!.late ? '   LATE' : ''}${c.isNew ? '   NEW - not accepted yet' : ''}';
     final runs = (app.cfg['vehicle_runs'] as num?)?.toInt() ?? 3;
     final done = rows.where((r) => r.iss > 0).length;
+    final vis = _visible;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(head, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
       const SizedBox(height: 6),
@@ -369,7 +382,18 @@ class _IssuePageState extends State<IssuePage> {
           child: TextField(
             controller: scan,
             focusNode: scanFocus,
-            decoration: const InputDecoration(hintText: 'Scan barcode, or type item code / part of a name + Enter', prefixIcon: Icon(Icons.qr_code)),
+            decoration: InputDecoration(
+                hintText: 'Type to find a line (name / code) - or scan a barcode',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: filter.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() {
+                              scan.clear();
+                              filter = '';
+                            }))),
+            onChanged: (v) => setState(() => filter = v.trim()),
             onSubmitted: (_) => scanEntered(),
           ),
         ),
@@ -412,8 +436,12 @@ class _IssuePageState extends State<IssuePage> {
           TCol('Product', flex: 6), TCol('Variant', flex: 2), TCol('Dept', flex: 2), TCol('UoM', flex: 2),
           TCol('To deliver', flex: 2, right: true), TCol('Issued', flex: 2, right: true),
         ], [
-          for (final r in rows) [r.name + (r.extra ? '  (extra)' : ''), variantOf(r.product), r.dept, r.uom, fmtQty(r.req), fmtQty(r.iss)]
-        ], colors: [for (final r in rows) _rowColor(r)], selected: selRow, onTap: tapRow),
+          for (final i in vis)
+            [rows[i].name + (rows[i].extra ? '  (extra)' : ''), variantOf(rows[i].product), rows[i].dept, rows[i].uom, fmtQty(rows[i].req), fmtQty(rows[i].iss)]
+        ],
+            colors: [for (final i in vis) _rowColor(rows[i])],
+            selected: selRow == null ? null : (vis.indexOf(selRow!) < 0 ? null : vis.indexOf(selRow!)),
+            onTap: (j) => tapRow(vis[j])),
       ),
       const SizedBox(height: 4),
       Text('Lines issued $done/${rows.length}  ·  to deliver ${fmtQty(rows.fold<double>(0.0, (a, r) => a + r.req))}  ·  issued ${fmtQty(rows.fold<double>(0.0, (a, r) => a + r.iss))}'
