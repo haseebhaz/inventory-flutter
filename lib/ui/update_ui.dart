@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../core/config.dart';
 import '../core/updater.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'common.dart';
 
 bool _busy = false;
@@ -24,6 +25,25 @@ Future<void> checkUpdates(BuildContext context, {bool manual = false}) async {
       return;
     }
     final upd = u;
+    // an earlier attempt for this same version did not take effect (old app still running): don't loop
+    final prefs = await SharedPreferences.getInstance();
+    final tried = prefs.getInt('update_tried_build') ?? 0;
+    if (tried >= upd.build && !manual) {
+      if (!context.mounted) return;
+      final again = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+                title: Text('Update ${upd.version} did not install'),
+                content: Text('The automatic update did not finish on this device.\n\n'
+                    'Please install it once with the installer from $updateUrl (Windows: "Download installer").'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Later')),
+                  FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Try again')),
+                ],
+              ));
+      if (again != true) return;
+    }
+    if (!context.mounted) return;
     final go = await showDialog<bool>(
       context: context,
       barrierDismissible: !upd.mandatory,
@@ -64,6 +84,7 @@ Future<void> checkUpdates(BuildContext context, {bool manual = false}) async {
       final f = await downloadUpdate(upd, (v) => progress.value = v);
       nav.pop();
       open = false;
+      await prefs.setInt('update_tried_build', upd.build);
       await installUpdate(f);
     } catch (e) {
       if (open) nav.pop();

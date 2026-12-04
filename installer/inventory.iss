@@ -25,6 +25,10 @@ CloseApplications=yes
 RestartApplications=no
 WizardStyle=modern
 
+[InstallDelete]
+; the old code folder (from versions before the "appdata" folder) is not used any more
+Type: filesandordirs; Name: "{app}\data"
+
 [Files]
 Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

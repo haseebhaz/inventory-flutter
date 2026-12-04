@@ -146,7 +146,8 @@ Future<void> installUpdate(File f) async {
   final dir = File(exe).parent.path;
   String q(String s) => "'${s.replaceAll("'", "''")}'";
   final ps1 = File('${f.parent.path}\\install_update.ps1');
-  await ps1.writeAsString('''
+  // UTF-8 with BOM: Windows PowerShell 5 otherwise misreads paths with non-English letters
+  await ps1.writeAsBytes([0xEF, 0xBB, 0xBF, ...utf8.encode('''
 \$ErrorActionPreference = 'Stop'
 try { Wait-Process -Id $pid -Timeout 60 -ErrorAction SilentlyContinue } catch {}
 Start-Sleep -Milliseconds 800
@@ -154,13 +155,15 @@ Start-Sleep -Milliseconds 800
 try {
   if (Test-Path \$x) { Remove-Item \$x -Recurse -Force }
   Expand-Archive -LiteralPath ${q(f.path)} -DestinationPath \$x -Force
-  Copy-Item -Path (Join-Path \$x '*') -Destination ${q(dir)} -Recurse -Force
+  # robocopy merges folders correctly (Copy-Item nested an existing "data" folder inside itself)
+  robocopy \$x ${q(dir)} /E /R:10 /W:1 /NP /NFL /NDL /NJH /NJS | Out-Null
+  if (\$LASTEXITCODE -ge 8) { throw "robocopy failed with code \$LASTEXITCODE" }
 } catch {
   Add-Content -Path (Join-Path ${q(f.parent.path)} 'update_error.txt') -Value \$_.ToString()
 } finally {
   Start-Process -FilePath ${q(exe)}
 }
-''');
+''')]);
   await Process.start('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1.path],
       mode: ProcessStartMode.detached);
   exit(0);

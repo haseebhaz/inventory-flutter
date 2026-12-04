@@ -16,6 +16,16 @@ sed -i.bak -E 's/minSdk *= *flutter\.minSdkVersion/minSdk = 23/; s/minSdkVersion
 # Windows window title / product name
 R=windows/runner/main.cpp
 [ -f "$R" ] && sed -i.bak 's/L"inventory"/L"Inventory - Stock Request"/' "$R"
+# The app's code + assets live in "appdata" (not Flutter's default "data"). Versions up to 1.2.2 copied
+# updates with Copy-Item, which put a new "data" folder INSIDE the old one, so PCs kept running the old
+# code. A folder name those PCs do not have yet makes their old updater copy it correctly once.
+[ -f "$R" ] && sed -i.bak 's/DartProject project(L"data")/DartProject project(L"appdata")/' "$R"
+C=windows/CMakeLists.txt
+[ -f "$C" ] && sed -i.bak 's#set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/data")#set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/appdata")#' "$C"
+if [ -f "$R" ]; then
+  grep -q 'L"appdata"' "$R" || { echo "main.cpp: data folder not renamed"; exit 1; }
+  grep -q '/appdata")' "$C" || { echo "CMakeLists: data folder not renamed"; exit 1; }
+fi
 # Web page title / app name
 if [ -f web/index.html ]; then
   sed -i.bak 's#<title>inventory</title>#<title>Carawan Inventory</title>#; s#content="A new Flutter project."#content="Carawan Inventory - stock requests, issue and receiving"#' web/index.html
