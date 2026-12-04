@@ -178,9 +178,9 @@ class AppState extends ChangeNotifier {
     final pw = await cfg.getPassword();
     if (pw.isEmpty) return (null, null);
     final c = OdooClient(cfg['url'] as String, cfg['db'] as String, cfg['login'] as String, pw,
-        verifySsl: cfg['verify_ssl'] != false, timeout: const Duration(seconds: 20));
+        verifySsl: cfg['verify_ssl'] != false); // normal 60 s for the whole day
     try {
-      await c.authenticate();
+      await c.authenticate().timeout(const Duration(seconds: 20)); // short wait only for this start-up check
       return (c, null);
     } catch (e) {
       return (null, 'Automatic sign-in failed: $e');

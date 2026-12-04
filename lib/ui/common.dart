@@ -17,28 +17,33 @@ import 'theme.dart';
 bool isWide(BuildContext c) => MediaQuery.sizeOf(c).width >= 900;
 
 /// Runs an action with a progress indicator; shows any error in a dialog. Returns null on error.
+/// Each call removes only its OWN spinner (never another dialog such as the new-request pop-up).
 Future<T?> run<T>(BuildContext context, Future<T> Function() fn, {String? title}) async {
   final nav = Navigator.of(context, rootNavigator: true);
-  var shown = false;
+  Route<void>? spinner;
   final timer = Timer(const Duration(milliseconds: 350), () {
-    shown = true;
-    showDialog(
+    if (!context.mounted) return;
+    spinner = DialogRoute<void>(
         context: context,
         barrierDismissible: false,
         builder: (_) => const PopScope(canPop: false, child: Center(child: CircularProgressIndicator())));
+    nav.push(spinner!);
   });
+  void close() {
+    timer.cancel();
+    final r = spinner;
+    spinner = null;
+    if (r != null && r.isActive) nav.removeRoute(r);
+  }
+
   try {
     final r = await fn();
+    close();
     return r;
   } catch (e) {
-    timer.cancel();
-    if (shown) nav.pop();
-    shown = false;
+    close();
     if (context.mounted) await message(context, title ?? 'Problem', '$e');
     return null;
-  } finally {
-    timer.cancel();
-    if (shown) nav.pop();
   }
 }
 

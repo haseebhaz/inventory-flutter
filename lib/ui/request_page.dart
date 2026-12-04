@@ -317,7 +317,20 @@ class _RequestPageState extends State<RequestPage> {
 
   String get _schedUtc => toOdoo(DateTime(reqDate.year, reqDate.month, reqDate.day, 6));
 
+  bool _saving = false;
+
+  /// A second click while saving is ignored (double click = two requests otherwise).
   Future<void> _save(bool submit) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await _saveNow(submit);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveNow(bool submit) async {
     final ls = [for (final l in lines) if (l.qty > 0) (l.product, l.qty)];
     if (ls.isEmpty) {
       toast(context, 'Enter a quantity for at least one item.');

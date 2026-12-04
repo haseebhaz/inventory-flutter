@@ -29,8 +29,9 @@ class _Cur {
 class _IssuePageState extends State<IssuePage> {
   AppState get app => widget.app;
   Service get s => app.service!;
+  /// New (sent) requests from this day on; accepted requests and balances are always listed.
   DateTime from = DateTime.now().subtract(const Duration(days: 1));
-  DateTime to = DateTime.now().add(const Duration(days: 1));
+  bool _fromSet = false;
   late Set<int> shops = {for (final o in s.outlets()) o['location_id'] as int};
   late final Set<int> _known = {...shops};
 
@@ -58,22 +59,47 @@ class _IssuePageState extends State<IssuePage> {
     super.initState();
     // the new-request pop-up and the bell open a request here
     app.openInIssue = (int id) async {
-      if (cur?.p?.id != id) {
-        await load();
-        final i = reqs.indexWhere((p) => p.id == id);
-        if (i >= 0) {
-          await open(i);
-        } else if (mounted) {
-          toast(context, 'That request is no longer open (accepted / issued already?).');
+      if (cur?.p?.id == id) return;
+      if (_hasTyped &&
+          !await confirm(context, 'Open request',
+              'Issued quantities for ${cur!.outlet} are not validated yet and will be cleared. Open the new request anyway?')) {
+        return;
+      }
+      setState(() => rows = []); // already confirmed: no second question
+      await load(ask: false);
+      var i = reqs.indexWhere((p) => p.id == id);
+      if (i < 0) {
+        // e.g. its shop is not ticked here: open it anyway
+        final p = await run(context, () => s.request(id), title: 'Open request');
+        if (p != null && (openStates.contains(p.state) || p.state == 'draft') && !p.awaitingShop) {
+          setState(() => reqs = [p, ...reqs]);
+          i = 0;
         }
+      }
+      if (i >= 0) {
+        await open(i);
+      } else if (mounted) {
+        toast(context, 'That request is no longer open (accepted / issued already?).');
       }
     };
     WidgetsBinding.instance.addPostFrameCallback((_) => load());
   }
 
-  Future<void> load() async {
+  Future<void> load({bool ask = true}) async {
+    if (ask && _hasTyped &&
+        !await confirm(context, 'Load requests', 'Issued quantities for ${cur!.outlet} are not validated yet and will be cleared. Load anyway?')) {
+      return;
+    }
     _addNewShops();
-    final r = await run(context, () => s.requests(outletIds: shops.toList(), from: from, to: to, states: [...openStates, 'draft']), title: 'Load');
+    if (!_fromSet) from = DateTime.now().subtract(const Duration(days: 1));
+    final ids = shops.toList();
+    final r = await run(context, () async {
+      // accepted requests and kept balances: always, whatever their required date (late orders, old balances)
+      final open = await s.requests(outletIds: ids, states: openStates);
+      // new requests: from the From day on, no end (orders after the cut-off are for the day after tomorrow)
+      final news = await s.requests(outletIds: ids, from: from, states: ['draft']);
+      return [...open, ...news];
+    }, title: 'Load');
     if (r == null || !mounted) return;
     // Direct flow: requests already sent to the shop wait there for Accept - not issuable again.
     final list = r.where((p) => (p.state != 'draft' || p.sent) && !p.awaitingShop).toList()
@@ -268,7 +294,20 @@ class _IssuePageState extends State<IssuePage> {
     view ? viewReport(context, b) : printDialog(context, b, app.cfg.print);
   }
 
+  bool _validating = false;
+
+  /// A second click while validating is ignored.
   Future<void> validate() async {
+    if (_validating) return;
+    _validating = true;
+    try {
+      await _validateNow();
+    } finally {
+      _validating = false;
+    }
+  }
+
+  Future<void> _validateNow() async {
     final c = cur;
     if (c == null) return;
     final short = rows.where((r) => r.iss < r.req).toList();
@@ -287,27 +326,47 @@ class _IssuePageState extends State<IssuePage> {
     final extra = [for (final r in rows) if (r.extra && r.iss > 0) (r.product, r.iss)];
     Picking? done;
     int? balance;
+    var issuedOk = false;
     final ok = await run(context, () async {
       var pid = c.p?.id;
       var iss = issued;
       var ext = extra;
-      if (pid == null) {
-        if (ext.isEmpty) throw AppError('Add at least one product with an issued quantity.');
-        pid = await s.createRequest(c.outletId!, nowUtc(), noRequestNote, ext, submit: true, allowPending: true);
-        await s.markTodo([pid]); // store's own issue: accepted at once
-        iss = {for (final (p, q) in ext) p['id'] as int: q};
-        ext = [];
-      } else if (c.isNew) {
-        await s.markTodo([pid]); // NEW request: accept it first
+      int? created; // issue without request: the transfer made by THIS attempt
+      try {
+        if (pid == null) {
+          if (ext.isEmpty) throw AppError('Add at least one product with an issued quantity.');
+          pid = created = await s.createRequest(c.outletId!, nowUtc(), noRequestNote, ext, submit: true, allowPending: true);
+          await s.markTodo([pid]); // store's own issue: accepted at once
+          iss = {for (final (p, q) in ext) p['id'] as int: q};
+          ext = [];
+        } else if (c.isNew) {
+          await s.markTodo([pid]); // NEW request: accept it first
+        }
+        final (rid, bo) = await s.issue(pid, iss, extra: ext, keepBalance: keep, run: vRun);
+        issuedOk = true;
+        balance = bo;
+        done = await s.request(pid);
+        if (rid != null) done!.receiptName = str((await s.c.read('stock.picking', [rid], ['name'])).first['name']);
+        done!.run = vRun;
+      } catch (e) {
+        if (issuedOk) return true; // issued in Odoo; only reading it back failed - never issue it twice
+        if (created != null) {
+          // the half-made "issue without request" must not stay behind as goods to deliver
+          try {
+            await s.c.execute('stock.picking', 'action_cancel', [[created]]);
+          } catch (_) {}
+        }
+        rethrow;
       }
-      final (rid, bo) = await s.issue(pid, iss, extra: ext, keepBalance: keep, run: vRun);
-      balance = bo;
-      done = await s.request(pid);
-      if (rid != null) done!.receiptName = str((await s.c.read('stock.picking', [rid], ['name'])).first['name']);
-      done!.run = vRun;
       return true;
     }, title: 'Validate issue');
-    if (ok == null || done == null || !mounted) return;
+    if (ok == null || !mounted) return;
+    if (done == null) {
+      setState(() => rows = []);
+      toast(context, 'Issued. Reload the list to see it (the confirmation could not be read back).');
+      await load(ask: false);
+      return;
+    }
     final p = done!;
     final n = p.lines.where((l) => l.issued > 0).length;
     final company = str(app.cfg['company_name']);
@@ -331,8 +390,10 @@ class _IssuePageState extends State<IssuePage> {
 
   Widget _filters() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          SizedBox(width: 160, child: DateField('From', from, (d) => setState(() => from = d))),
-          SizedBox(width: 160, child: DateField('To', to, (d) => setState(() => to = d))),
+          SizedBox(width: 160, child: DateField('New from', from, (d) => setState(() {
+                from = d;
+                _fromSet = true;
+              }))),
           FilledButton(onPressed: load, child: const Text('Load requests')),
           OutlinedButton(onPressed: markAllTodo, child: const Text('Accept all NEW')),
         ]),

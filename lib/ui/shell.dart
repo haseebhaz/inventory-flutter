@@ -1,9 +1,11 @@
 // Adaptive app shell: dark sidebar + header on PC / tablet, bottom tabs on phones.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/config.dart';
 import '../core/util.dart';
@@ -212,11 +214,32 @@ class _ShellState extends State<Shell> {
     ];
   }
 
+  /// Settings that change what the screens show (printers / text size do not need a rebuild).
+  String _screenSettings() => jsonEncode({for (final e in app.cfg.data.entries) if (e.key != 'print' && e.key != 'text_scale') e.key: e.value});
+
   Future<void> _openSettings() async {
+    final before = _screenSettings();
     await Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsPage(app)));
+    if (_screenSettings() == before) {
+      setState(() {}); // only looked, or printers / text size: keep unsaved work on the screens
+      return;
+    }
     _keys.clear(); // rebuild pages with new settings
     app.refresh();
   }
+
+  /// Android Back on the main screen: ask instead of closing the app (unsaved work would be lost).
+  Widget _guardBack(Widget child) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) async {
+          if (didPop) return;
+          if (await confirm(context, 'Close Inventory', 'Close the app? Request lines or issued quantities that are not saved are lost.',
+              yes: 'Close')) {
+            await SystemNavigator.pop();
+          }
+        },
+        child: child,
+      );
 
   Future<void> _signOut() async {
     if (!await confirm(context, 'Sign out', 'Sign out ${app.cfg['login']}?\n\nThe saved password is removed from this device; '
@@ -265,7 +288,9 @@ class _ShellState extends State<Shell> {
       );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _guardBack(_screen(context));
+
+  Widget _screen(BuildContext context) {
     if (_uv != app.userVersion) {
       _uv = app.userVersion;
       _keys.clear(); // the user's own settings / favourites arrived: rebuild the screens

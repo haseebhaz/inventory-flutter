@@ -21,6 +21,7 @@ class _ProductionPageState extends State<ProductionPage> {
   // From today: requests made directly in Odoo usually carry today's date (Odoo's default).
   DateTime from = DateTime.now();
   DateTime to = DateTime.now().add(const Duration(days: 1));
+  bool _datesSet = false; // until someone picks dates, Load always means today + tomorrow (PCs stay on for days)
   late Set<int> shops = {for (final o in s.outlets()) o['location_id'] as int};
   late final Set<int> _known = {...shops};
 
@@ -39,12 +40,17 @@ class _ProductionPageState extends State<ProductionPage> {
 
   Future<void> load() async {
     _addNewShops();
+    if (!_datesSet) {
+      from = DateTime.now();
+      to = DateTime.now().add(const Duration(days: 1));
+    }
     final states = [...openStates, if (inclIssued) 'done', 'draft'];
     final r = await run(context, () => s.requests(outletIds: shops.toList(), from: from, to: to, states: states), title: 'Load');
     if (r == null || !mounted) return;
     setState(() {
       pending = r.where((p) => p.state == 'draft' && p.sent).toList();
-      data = r.where((p) => p.state != 'draft' && !p.awaitingShop).toList();
+      // trips on the way still owe their balance (counted), or in full with "Include already issued"
+      data = s.forProduction(r, includeIssued: inclIssued);
       depts = {for (final p in data) for (final l in p.lines) l.department};
       chosen = {for (final d in depts) if (!_offDepts.contains(d)) d};
     });
@@ -100,8 +106,14 @@ class _ProductionPageState extends State<ProductionPage> {
           style: TextStyle(color: Brand.muted)),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        SizedBox(width: 160, child: DateField('From', from, (d) => setState(() => from = d))),
-        SizedBox(width: 160, child: DateField('To', to, (d) => setState(() => to = d))),
+        SizedBox(width: 160, child: DateField('From', from, (d) => setState(() {
+              from = d;
+              _datesSet = true;
+            }))),
+        SizedBox(width: 160, child: DateField('To', to, (d) => setState(() {
+              to = d;
+              _datesSet = true;
+            }))),
         FilterChip(label: const Text('Include already issued'), selected: inclIssued, onSelected: (v) => setState(() => inclIssued = v)),
         FilledButton(onPressed: load, child: const Text('Load')),
         OutlinedButton.icon(onPressed: () => viewIt(), icon: const Icon(Icons.visibility), label: const Text('View')),

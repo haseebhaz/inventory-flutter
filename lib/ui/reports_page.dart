@@ -22,6 +22,7 @@ class _ReportsPageState extends State<ReportsPage> {
   Service get s => app.service!;
   String kind = 'req_shop';
   DateTime from = DateTime.now(), to = DateTime.now();
+  bool _datesSet = false; // until someone picks dates, a report means today (PCs stay on for days)
   late Set<int> shops = app.isStore ? {for (final o in s.outlets()) o['location_id'] as int} : {app.myOutlet!};
   late final Set<int> _known = {...shops};
 
@@ -50,16 +51,14 @@ class _ReportsPageState extends State<ReportsPage> {
 
   Future<void> _load() async {
     _addNewShops();
+    if (!_datesSet) setState(() => from = to = DateTime.now());
     final outs = shops.toList();
     switch (kind) {
       case 'dispatch':
         data = (await s.dispatchData(from, to, outletIds: outs, run: vRun)).map(rp.Src.p).toList();
       case 'production':
       case 'picking':
-        data = (await s.requests(outletIds: outs, from: from, to: to, states: openStates))
-            .where((p) => !p.awaitingShop)
-            .map(rp.Src.p)
-            .toList();
+        data = s.forProduction(await s.requests(outletIds: outs, from: from, to: to, states: openStates)).map(rp.Src.p).toList();
       case 'shortage':
         chains = await s.shortageData(from, to, outletIds: outs);
       default:
@@ -116,8 +115,14 @@ class _ReportsPageState extends State<ReportsPage> {
             }),
           ),
         ),
-        SizedBox(width: 160, child: DateField('From', from, (d) => setState(() => from = d))),
-        SizedBox(width: 160, child: DateField('To', to, (d) => setState(() => to = d))),
+        SizedBox(width: 160, child: DateField('From', from, (d) => setState(() {
+              from = d;
+              _datesSet = true;
+            }))),
+        SizedBox(width: 160, child: DateField('To', to, (d) => setState(() {
+              to = d;
+              _datesSet = true;
+            }))),
         if (kind == 'dispatch') ...[
           SizedBox(
             width: 150,

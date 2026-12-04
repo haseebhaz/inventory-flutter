@@ -207,6 +207,41 @@ class Service {
   Future<int?> myPartnerId() async => m2oId((await _user())['partner_id']);
   Future<String> myName() async => str((await _user())['name']);
 
+  /// Direct flow: a trip on the way with "keep balance" still owes requested - issued. That part as
+  /// a separate open request (for the production sheet and picking list), or null.
+  Picking? owedPart(Picking p) {
+    if (!p.awaitingShop || !keepBalanceOf(p.origin)) return null;
+    final lines = <Line>[];
+    for (final l in p.lines) {
+      final owed = l.requested - l.issued;
+      if (owed > 0) lines.add(l.copyEmpty()..requested = owed..allDemand = owed);
+    }
+    if (lines.isEmpty) return null;
+    final q = Picking(Map<String, dynamic>.from(p.raw)..['origin'] = stripIssue(p.origin))
+      ..outletId = p.outletId
+      ..outlet = p.outlet
+      ..ref = p.ref
+      ..tripNo = p.tripNo + 1
+      ..rootName = p.rootName
+      ..late = p.late
+      ..sent = true
+      ..lines = lines;
+    return q;
+  }
+
+  /// Requests for production / picking: accepted and still to deliver; trips on the way count with
+  /// what they still owe, or in full when [includeIssued].
+  List<Picking> forProduction(List<Picking> r, {bool includeIssued = false}) => [
+        for (final p in r)
+          if (p.state != 'draft')
+            if (!p.awaitingShop)
+              p
+            else if (includeIssued)
+              p
+            else if (owedPart(p) case final o?)
+              o
+      ];
+
   /// State of one transfer ('draft' = request still waiting for the store to accept it).
   Future<String> pickingState(int id) async {
     final r = await c.read('stock.picking', [id], ['state']);
@@ -697,8 +732,31 @@ class Service {
     return (moves.where((m) => m['state'] != 'cancel').fold(0.0, (a, m) => a + numOf(m['product_uom_qty'])), 0.0);
   }
 
+  /// Direct flow: when "Confirm received" lost its connection after Odoo validated, the balance
+  /// (backorder) keeps the trip markers Odoo copied from the delivered trip and looks "on the way".
+  /// A balance whose ISSUED time equals its parent's is such a copy: clean it.
+  Future<void> _healCopiedMarkers(List<Picking> pickings) async {
+    final sus = [for (final p in pickings) if (p.issuedAt != null && m2oId(p.raw['backorder_id']) != null) p];
+    if (sus.isEmpty) return;
+    final parents = {
+      for (final r in await c.read('stock.picking', sus.map((p) => m2oId(p.raw['backorder_id'])!).toSet().toList(), ['origin']))
+        r['id'] as int: issuedAtOf(r['origin'])
+    };
+    for (final p in sus) {
+      final par = parents[m2oId(p.raw['backorder_id'])];
+      if (par != null && par == p.issuedAt) {
+        final clean = stripIssue(p.origin);
+        try {
+          await c.write('stock.picking', [p.id], {'origin': clean});
+        } catch (_) {}
+        p.raw['origin'] = clean;
+      }
+    }
+  }
+
   Future<List<Picking>> _attachMoves(List<Picking> pickings) async {
     if (pickings.isEmpty) return pickings;
+    if (direct) await _healCopiedMarkers(pickings);
     final moves = await c.searchRead('stock.move', [['picking_id', 'in', pickings.map((p) => p.id).toList()]],
         ['id', 'picking_id', 'product_id', 'product_uom_qty', 'quantity', 'product_uom', 'state', 'picked'],
         order: 'id');
