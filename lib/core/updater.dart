@@ -21,8 +21,8 @@ import 'config.dart';
 const updateUrl = String.fromEnvironment('UPDATE_URL', defaultValue: 'https://updates.carawan.org');
 const updatePubKey = String.fromEnvironment('UPDATE_PUBKEY');
 
-/// build number = last part of the version (1.0.9 -> 9), i.e. the GitHub run number.
-int get myBuild => int.tryParse(appVersion.split('.').last) ?? 0;
+/// Build number (GitHub run number). Versions up to 1.0.31 carried it as the last part of the version.
+int get myBuild => appBuild > 0 ? appBuild : int.tryParse(appVersion.split('.').last) ?? 0;
 
 String? get updatePlatform => Platform.isWindows ? 'windows' : Platform.isAndroid ? 'android' : null;
 

@@ -31,7 +31,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable, cache: true }
       - name: Version
-        run: echo "APPVER=$(cat version.txt).${{ github.run_number }}" >> $GITHUB_ENV
+        run: echo "APPVER=$(cat version.txt | tr -d '[:space:]')" >> $GITHUB_ENV
       - run: bash tool/prepare.sh
       - run: flutter pub get
       - name: Analyze
@@ -45,7 +45,7 @@ jobs:
         run: python3 tool/android_signing.py
       - name: Build APK
         env: { UPDATE_PUBKEY: "${{ secrets.UPDATE_PUBKEY }}" }
-        run: flutter build apk --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC" --dart-define=UPDATE_URL=$UPDATE_URL --dart-define=UPDATE_PUBKEY="$UPDATE_PUBKEY"
+        run: flutter build apk --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC" --dart-define=UPDATE_URL=$UPDATE_URL --dart-define=UPDATE_PUBKEY="$UPDATE_PUBKEY"
       - run: mv build/app/outputs/flutter-apk/app-release.apk Inventory_v$APPVER.apk
       - uses: actions/upload-artifact@v4
         with: { name: "Inventory-android-v${{ env.APPVER }}", path: "Inventory_v*.apk" }
@@ -58,12 +58,12 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable, cache: true }
       - name: Version
-        run: echo "APPVER=$(cat version.txt).${{ github.run_number }}" >> $GITHUB_ENV
+        run: echo "APPVER=$(cat version.txt | tr -d '[:space:]')" >> $GITHUB_ENV
       - run: bash tool/prepare.sh
       - run: flutter pub get
       - name: Build Windows
         env: { UPDATE_PUBKEY: "${{ secrets.UPDATE_PUBKEY }}" }
-        run: flutter build windows --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC" --dart-define=UPDATE_URL=$UPDATE_URL --dart-define=UPDATE_PUBKEY="$UPDATE_PUBKEY"
+        run: flutter build windows --release --build-name=$APPVER --build-number=${{ github.run_number }} --dart-define=APP_VERSION=$APPVER --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC" --dart-define=UPDATE_URL=$UPDATE_URL --dart-define=UPDATE_PUBKEY="$UPDATE_PUBKEY"
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "Inventory_Windows_v$env:APPVER.zip"
@@ -88,11 +88,11 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable, cache: true }
       - name: Version
-        run: echo "APPVER=$(cat version.txt).${{ github.run_number }}" >> $GITHUB_ENV
+        run: echo "APPVER=$(cat version.txt | tr -d '[:space:]')" >> $GITHUB_ENV
       - run: bash tool/prepare.sh
       - run: flutter pub get
       - name: Build web
-        run: flutter build web --release --pwa-strategy=none --dart-define=APP_VERSION=$APPVER --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC"
+        run: flutter build web --release --pwa-strategy=none --dart-define=APP_VERSION=$APPVER --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=BUILD_DATE="$(date -u +'%d-%m-%Y %H:%M') UTC"
       - uses: actions/upload-artifact@v4
         with: { name: "Inventory-web-v${{ env.APPVER }}", path: build/web }
 
@@ -116,7 +116,7 @@ jobs:
           BUILD: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          VER="$(cat version.txt).$BUILD"
+          VER="$(cat version.txt | tr -d '[:space:]')"
           test -n "$UPDATE_SIGN_KEY" || { echo "::error::Secret UPDATE_SIGN_KEY missing"; exit 1; }
           printf '%s\n' "$UPDATE_SIGN_KEY" > /tmp/sign.pem
           mkdir -p out/windows out/android

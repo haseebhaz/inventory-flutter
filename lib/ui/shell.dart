@@ -234,7 +234,7 @@ class _ShellState extends State<Shell> {
               const Text(appName, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
               const Text('Stock requests, production sheets, issue, delivery and receiving - Odoo 18 Community.'),
               const SizedBox(height: 12),
-              _kv('Version', appVersion),
+              _kv('Version', '$appVersion  (build $appBuild)'),
               _kv('Built', buildDate),
               _kv('Developed by', developer),
               _kv('For', str(app.cfg['company_name']).isEmpty ? companyDefault : str(app.cfg['company_name'])),

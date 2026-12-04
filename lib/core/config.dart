@@ -11,6 +11,9 @@ import 'util.dart';
 
 const appName = 'Inventory';
 const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0-dev');
+
+/// Internal build number (GitHub run number): what the updater compares. Grows with every build.
+const appBuild = int.fromEnvironment('APP_BUILD');
 const buildDate = String.fromEnvironment('BUILD_DATE', defaultValue: 'not built (development)');
 const developer = 'HASEEB KAKKODI';
 const companyDefault = 'Al Carawan Bakery and Sweets LLC';
