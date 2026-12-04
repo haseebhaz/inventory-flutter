@@ -1,5 +1,6 @@
 // Outlet REQUEST screen: scan / search / categories / favourites -> request lines -> review -> send.
 // One pending request per shop: it opens the pending one until the store accepts it.
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
@@ -39,6 +40,7 @@ class _RequestPageState extends State<RequestPage> {
   final scan = TextEditingController();
   final scanFocus = FocusNode();
   double scanQty = 1;
+  final _scanQtyCtl = TextEditingController(text: '1'); // kept: typed text survives screen refreshes
   int? editingId;
   bool readonly = false;
   String status = 'New request';
@@ -456,7 +458,7 @@ class _RequestPageState extends State<RequestPage> {
   }
 
   Future<void> _favExport() async {
-    final data = XFile.fromData(Uint8List.fromList((await Favourites.exportJson(outlet!)).codeUnits),
+    final data = XFile.fromData(Uint8List.fromList(utf8.encode(await Favourites.exportJson(outlet!))),
         mimeType: 'application/json', name: 'favourites.json');
     if (prn.isWeb) {
       await data.saveTo('favourites.json'); // browser download
@@ -472,8 +474,11 @@ class _RequestPageState extends State<RequestPage> {
     final f = await openFile(acceptedTypeGroups: [const XTypeGroup(label: 'JSON', extensions: ['json'])]);
     if (f == null) return;
     if (!mounted || !await confirm(context, 'Import', "Replace this shop's favourites with the file?")) return;
-    await Favourites.importJson(outlet!, await f.readAsString());
-    await _reloadFavs();
+    final ok = await run(context, () async {
+      await Favourites.importJson(outlet!, utf8.decode(await f.readAsBytes(), allowMalformed: true));
+      return true;
+    }, title: 'Import favourites');
+    if (ok == true) await _reloadFavs();
   }
 
   // ------------------------------------------------------------ UI parts
@@ -542,9 +547,9 @@ class _RequestPageState extends State<RequestPage> {
             width: 86,
             child: TextField(
               decoration: const InputDecoration(labelText: 'Qty / scan'),
-              controller: TextEditingController(text: fmtQty(scanQty)),
+              controller: _scanQtyCtl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              onChanged: (v) => scanQty = double.tryParse(v) ?? 1,
+              onChanged: (v) => scanQty = parseQty(v) ?? 1,
             ),
           ),
         ]),

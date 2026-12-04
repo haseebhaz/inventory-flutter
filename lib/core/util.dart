@@ -69,3 +69,10 @@ String pname(Map p) {
   final v = variantOf(p);
   return v.isEmpty ? str(p['name']) : '${str(p['name'])} - $v';
 }
+
+
+/// A typed quantity: "0,5" and "0.5" both work; empty, 0 or minus -> null.
+double? parseQty(String v) {
+  final q = double.tryParse(v.trim().replaceAll(',', '.'));
+  return q == null || q <= 0 ? null : q;
+}

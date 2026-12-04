@@ -68,7 +68,8 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
   Future<void> _shortage() async {
     final c = cur;
     if (c == null) return;
-    final data = await run(context, () => s.shortageData(null, null, outletIds: [c.outletId!]));
+    final day = dateOnly(utcToLocal(c.scheduledDate) ?? DateTime.now());
+    final data = await run(context, () => s.shortageData(day, day, outletIds: [c.outletId!]));
     if (data == null || !mounted) return;
     final mine = data.where((x) => x.id == c.id).toList();
     final company = str(app.cfg['company_name']);

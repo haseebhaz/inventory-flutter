@@ -33,7 +33,11 @@ class _ReceivePageState extends State<ReceivePage> {
   Future<void> load() async {
     if (shop == null) return;
     final r = await run(context,
-        () => s.receipts(outletIds: [shop!], states: showDone ? null : ['confirmed', 'waiting', 'assigned']), title: 'Receipts');
+        () => s.receipts(
+            outletIds: [shop!],
+            states: showDone ? null : ['confirmed', 'waiting', 'assigned'],
+            from: showDone ? DateTime.now().subtract(const Duration(days: 14)) : null),
+        title: 'Receipts');
     if (r == null || !mounted) return;
     setState(() {
       items = r.take(50).toList();
@@ -68,7 +72,7 @@ class _ReceivePageState extends State<ReceivePage> {
             color: i == sel ? const Color(0xFFE3EEFF) : (p.state != 'done' ? Brand.yellow : Colors.white),
             child: ListTile(
               title: Text('${p.name}  ·  from ${p.ref}', style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text('${p.outlet}  ·  issued ${fmtDt(p.scheduledDate)}${p.run != null ? '  ·  run ${p.run}' : ''}  ·  ${p.lines.length} items'),
+              subtitle: Text('${p.outlet}  ·  issued ${fmtDt(p.issuedAt ?? (p.dateDone.isNotEmpty ? p.dateDone : p.scheduledDate))}${p.run != null ? '  ·  run ${p.run}' : ''}  ·  ${p.lines.length} items'),
               trailing: statusChip(rcvStateLabel[p.state] ?? p.state, p.state == 'done' ? Brand.green : Brand.orange),
               onTap: () => setState(() => sel = i),
             ),

@@ -50,6 +50,7 @@ class _IssuePageState extends State<IssuePage> {
   final scan = TextEditingController();
   final scanFocus = FocusNode();
   double qty = 1;
+  final _qtyCtl = TextEditingController(text: '1'); // kept: typed text survives screen refreshes
   bool setMode = false;
   int vRun = 1;
   int? selRow;
@@ -346,6 +347,8 @@ class _IssuePageState extends State<IssuePage> {
         issuedOk = true;
         balance = bo;
         done = await s.request(pid);
+        // Production -> shop: not validated yet (the shop does that), so the slip uses the issue time
+        if (done!.dateDone.isEmpty) done!.raw['date_done'] = done!.issuedAt ?? nowUtc();
         if (rid != null) done!.receiptName = str((await s.c.read('stock.picking', [rid], ['name'])).first['name']);
         done!.run = vRun;
       } catch (e) {
@@ -473,9 +476,9 @@ class _IssuePageState extends State<IssuePage> {
             width: 80,
             child: TextField(
                 decoration: const InputDecoration(labelText: 'Qty'),
-                controller: TextEditingController(text: fmtQty(qty)),
+                controller: _qtyCtl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (v) => qty = double.tryParse(v) ?? 1)),
+                onChanged: (v) => qty = parseQty(v) ?? 1)),
       ]),
       const SizedBox(height: 6),
       Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [

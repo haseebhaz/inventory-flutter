@@ -127,6 +127,7 @@ Future<Uint8List> pdfA4(Report r) async {
   if (groups.isEmpty) groups.add([]);
   for (final g in groups) {
     doc.addPage(pw.MultiPage(
+        maxPages: 1000, // long reports (default stops at 20 pages)
         pageFormat: PdfPageFormat.a4.copyWith(
             marginLeft: 12 * PdfPageFormat.mm, marginRight: 12 * PdfPageFormat.mm,
             marginTop: 12 * PdfPageFormat.mm, marginBottom: 12 * PdfPageFormat.mm),
@@ -194,14 +195,20 @@ List<String> _wrap(String t, int w) {
 }
 
 List<String> _fmtRow(List<String> cells, List<Col> cols, List<int> idx, int chars) {
-  final fixed = idx.fold<int>(0, (a, i) => a + cols[i].width);
+  // a fixed column (quantities, UoM) is never cut: it grows to fit, the text column gets narrower
+  int fw(int i) {
+    final t = i < cells.length ? cells[i] : '';
+    return t.length > cols[i].width ? t.length : cols[i].width;
+  }
+
+  final fixed = idx.fold<int>(0, (a, i) => a + (cols[i].width == 0 ? 0 : fw(i)));
   final flexN = idx.where((i) => cols[i].width == 0).length;
-  final flexW = ((chars - fixed - (idx.length - 1)) ~/ (flexN == 0 ? 1 : flexN)).clamp(8, chars);
+  final flexW = ((chars - fixed - (idx.length - 1)) ~/ (flexN == 0 ? 1 : flexN)).clamp(6, chars);
   final wrapped = <(List<String>, int, bool)>[];
   for (final i in idx) {
-    final w = cols[i].width == 0 ? flexW : cols[i].width;
+    final w = cols[i].width == 0 ? flexW : fw(i);
     final t = i < cells.length ? cells[i] : '';
-    wrapped.add((cols[i].width == 0 ? _wrap(t, w) : [t.length > w ? t.substring(0, w) : t], w, cols[i].right));
+    wrapped.add((cols[i].width == 0 ? _wrap(t, w) : [t], w, cols[i].right));
   }
   final n = wrapped.fold<int>(1, (a, e) => e.$1.length > a ? e.$1.length : a);
   return [

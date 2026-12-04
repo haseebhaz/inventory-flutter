@@ -111,11 +111,21 @@ Future<String?> savePdf(Report r, {required bool a4, Map<String, dynamic>? pc}) 
 }
 
 // ---------------------------------------------------------------- Bluetooth
+String? _btConnectedTo; // which printer the open Bluetooth connection belongs to
+
 Future<void> sendBluetooth(String address, Uint8List data) async {
   await _btPermissions();
   var connected = await PrintBluetoothThermal.connectionStatus;
+  if (connected && _btConnectedTo != address) {
+    // another printer was chosen in Settings: drop the old connection
+    try {
+      await PrintBluetoothThermal.disconnect;
+    } catch (_) {}
+    connected = false;
+  }
   if (!connected) {
     connected = await PrintBluetoothThermal.connect(macPrinterAddress: address);
+    if (connected) _btConnectedTo = address;
   }
   if (!connected) throw PrintError('Cannot connect to the Bluetooth printer. Is it on and paired?');
   // small chunks: cheap Bluetooth printers have tiny buffers
