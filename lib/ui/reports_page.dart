@@ -101,7 +101,7 @@ class _ReportsPageState extends State<ReportsPage> {
       for (final e in rp.reportTypes.entries)
         if (['req_shop', 'iss_shop', 'shortage'].contains(e.key)) e.key: e.value
     };
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return topAndBody(context, [
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         SizedBox(
           width: 420,
@@ -140,8 +140,8 @@ class _ReportsPageState extends State<ReportsPage> {
       if (app.isStore) ShopChips(s.outlets(), shops, (v) => setState(() => shops = v)),
       Text(hint, style: const TextStyle(color: Brand.muted)),
       const SizedBox(height: 6),
-      Expanded(
-        child: shown == null
+    ],
+        shown == null
             ? const Center(child: Text('Choose a report and press Show', style: TextStyle(color: Brand.muted)))
             : PdfPreview(
                 key: ValueKey(shown!.printedAt + kind),
@@ -153,7 +153,6 @@ class _ReportsPageState extends State<ReportsPage> {
                 allowPrinting: true,
                 pdfFileName: '${shown!.title}.pdf',
               ),
-      ),
-    ]);
+    );
   }
 }

@@ -95,7 +95,7 @@ class _ProductionPageState extends State<ProductionPage> {
       }
     }
     final deptKeys = tree.keys.toList()..sort();
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return topAndBody(context, [
       const Text('Accepted requests, by REQUIRED date. Print one sheet per department for production.',
           style: TextStyle(color: Brand.muted)),
       const SizedBox(height: 8),
@@ -153,8 +153,8 @@ class _ProductionPageState extends State<ProductionPage> {
                     })),
         ]),
       const SizedBox(height: 6),
-      Expanded(
-        child: Panel(
+    ],
+        Panel(
           padding: EdgeInsets.zero,
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -188,7 +188,6 @@ class _ProductionPageState extends State<ProductionPage> {
             ),
           ),
         ),
-      ),
-    ]);
+    );
   }
 }

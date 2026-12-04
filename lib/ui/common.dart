@@ -484,3 +484,19 @@ class CompanyLogo extends StatelessWidget {
 
 /// Tab label that shrinks instead of being cut off (phones, large system font).
 Widget fitTab(String text) => Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1)));
+
+
+/// Filters / buttons on top and a big area below (table or preview). On phones the whole page
+/// scrolls and the big area gets most of the screen height, so nothing is cut off.
+Widget topAndBody(BuildContext context, List<Widget> top, Widget body) {
+  if (isWide(context)) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...top, Expanded(child: body)]);
+  }
+  final h = MediaQuery.sizeOf(context).height;
+  return SingleChildScrollView(
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ...top,
+      SizedBox(height: h * 0.75, child: body),
+    ]),
+  );
+}
