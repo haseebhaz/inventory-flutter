@@ -138,6 +138,21 @@ jobs:
                     open(f"out/{p}/latest.json", "w"), indent=1)
           PY
           done
+          # Windows from 1.2.5 on updates with the installer (Inno Setup closes the app, replaces every
+          # file, opens it again): its own signed manifest. latest.json (zip) stays for older versions.
+          F=$(ls out/setup | head -1)
+          SHA=$(sha256sum "out/setup/$F" | cut -d' ' -f1)
+          printf 'inventory|%s|%s|%s|%s' windows "$BUILD" "$VER" "$SHA" > /tmp/msg
+          openssl pkeyutl -sign -inkey /tmp/sign.pem -rawin -in /tmp/msg -out /tmp/sig
+          python3 - "$F" "$SHA" "$(base64 -w0 /tmp/sig)" "$VER" <<'PY'
+          import json, os, sys, datetime
+          f, sha, sig, ver = sys.argv[1:]
+          json.dump({"version": ver, "build": int(os.environ["BUILD"]), "file": f, "sha256": sha,
+                     "size": os.path.getsize(f"out/setup/{f}"), "notes": os.environ.get("NOTES", ""),
+                     "mandatory": os.environ.get("MANDATORY") == "true",
+                     "date": datetime.datetime.utcnow().strftime("%d-%m-%Y %H:%M UTC"), "sig": sig},
+                    open("out/windows/latest-setup.json", "w"), indent=1)
+          PY
           rm -f /tmp/sign.pem
           python3 tool/download_page.py out "$VER"
           cat out/*/latest.json
@@ -156,6 +171,7 @@ jobs:
           rsync -e "$SSH" out/setup/*.exe $H:windows/
           rsync -e "$SSH" out/android/*.apk $H:android/
           rsync -e "$SSH" out/windows/latest.json $H:windows/
+          rsync -e "$SSH" out/windows/latest-setup.json $H:windows/
           rsync -e "$SSH" out/android/latest.json $H:android/
           rsync -e "$SSH" out/index.html $H:
           # the web app (inventory.carawan.org): whole folder, old files removed

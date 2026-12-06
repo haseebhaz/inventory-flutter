@@ -38,3 +38,5 @@ Name: "{userdesktop}\Carawan Inventory"; Filename: "{app}\inventory.exe"
 
 [Run]
 Filename: "{app}\inventory.exe"; Description: "Open Carawan Inventory"; Flags: nowait postinstall skipifsilent
+; automatic update (silent install started by the app): open the app again afterwards
+Filename: "{app}\inventory.exe"; Flags: nowait; Check: WizardSilent

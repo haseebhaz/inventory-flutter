@@ -56,7 +56,8 @@ Future<UpdateInfo?> checkForUpdate() async {
   final plat = updatePlatform;
   if (plat == null) return null;
   final r = await http
-      .get(Uri.parse('$updateUrl/$plat/latest.json?t=${DateTime.now().millisecondsSinceEpoch}'))
+      .get(Uri.parse('$updateUrl/$plat/${Platform.isWindows ? 'latest-setup.json' : 'latest.json'}'
+          '?t=${DateTime.now().millisecondsSinceEpoch}'))
       .timeout(const Duration(seconds: 12));
   if (r.statusCode == 404) return null;
   if (r.statusCode != 200) throw UpdateError('Update server answered ${r.statusCode}');
@@ -140,6 +141,15 @@ Future<void> installUpdate(File f) async {
     return;
   }
   if (!Platform.isWindows) return;
+  if (f.path.toLowerCase().endsWith('.exe')) {
+    // The company installer, silently: it closes this app (Restart Manager), replaces every file,
+    // and opens the app again. Per user, no admin password. Log: %TEMP%\inventory_update\setup.log
+    await Process.start(
+        f.path, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/FORCECLOSEAPPLICATIONS', '/LOG=${f.parent.path}\\setup.log'],
+        mode: ProcessStartMode.detached);
+    await Future.delayed(const Duration(milliseconds: 300));
+    exit(0);
+  }
   final problem = windowsInstallProblem();
   if (problem != null) throw UpdateError(problem);
   final exe = Platform.resolvedExecutable;
