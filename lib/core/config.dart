@@ -39,6 +39,8 @@ Map<String, dynamic> defaults() => {
       'text_scale': 1.0,
       'print': {
         'a4_printer': '',
+        'a4_dialog': true, // Windows: open the print dialog for A4 (two-sided, copies, tray…)
+        'thermal_dialog': false, // Windows driver 80mm: straight to the printer
         'thermal_printer': '', // Windows printer name
         'thermal_method': 'windows', // windows (driver) | raw (ESC/POS to Windows queue) | bluetooth (Android)
         'bt_address': '',

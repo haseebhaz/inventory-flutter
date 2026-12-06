@@ -14,15 +14,28 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final cfg = await Config.load();
   final app = AppState(cfg);
+  // Show the window at once (logo + "Signing in…"); sign in behind it.
+  final start = _Start();
+  runApp(InventoryApp(app, start: start));
   final (client, reason) = await app.autoSignIn(); // straight to the main screen when signed in before
-  if (client != null) app.setClient(client);
-  runApp(InventoryApp(app, reason: reason));
+  start.reason = reason;
+  start.done = true;
+  if (client != null) {
+    app.setClient(client);
+  } else {
+    app.refresh();
+  }
+}
+
+class _Start {
+  bool done = false;
+  String? reason;
 }
 
 class InventoryApp extends StatelessWidget {
   final AppState app;
-  final String? reason;
-  const InventoryApp(this.app, {super.key, this.reason});
+  final _Start start;
+  const InventoryApp(this.app, {super.key, required this.start});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -35,7 +48,19 @@ class InventoryApp extends StatelessWidget {
             theme: appTheme(),
             builder: (c, child) => MediaQuery(
                 data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(scale)), child: child ?? const SizedBox()),
-            home: app.signedIn ? Shell(app) : LoginPage(app, message: reason),
+            home: !start.done
+                ? const Scaffold(
+                    body: Center(
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    CompanyLogo(height: 80),
+                    SizedBox(height: 24),
+                    CircularProgressIndicator(),
+                    SizedBox(height: 12),
+                    Text('Signing in…'),
+                  ])))
+                : app.signedIn
+                    ? Shell(app)
+                    : LoginPage(app, message: start.reason),
           );
         },
       );

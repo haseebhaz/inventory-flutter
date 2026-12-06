@@ -317,6 +317,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   if (prn.isWindows) ...[
                     _dd<String>('A4 printer', str(pc['a4_printer']), [('', '(ask each time)'), for (final p in printers) (p, p)],
                         (v) => setState(() => pc['a4_printer'] = v ?? '')),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('A4: open the Windows print dialog'),
+                      subtitle: const Text('Choose printer, one or two sided, copies, tray… each time. Off = straight to the A4 printer above.'),
+                      value: pc['a4_dialog'] != false,
+                      onChanged: (v) => setState(() => pc['a4_dialog'] = v),
+                    ),
                     const SizedBox(height: 12),
                     _dd<String>('80mm thermal method', str(pc['thermal_method']) == 'bluetooth' ? 'windows' : str(pc['thermal_method']), const [
                       ('windows', 'Windows printer driver (graphics)'),
@@ -325,6 +332,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     const SizedBox(height: 12),
                     _dd<String>('Thermal printer', str(pc['thermal_printer']), [('', ''), for (final p in printers) (p, p)],
                         (v) => setState(() => pc['thermal_printer'] = v ?? '')),
+                    if (str(pc['thermal_method']) != 'raw')
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('80mm: open the Windows print dialog'),
+                        subtitle: const Text('Off = straight to the thermal printer (faster for slips).'),
+                        value: pc['thermal_dialog'] == true,
+                        onChanged: (v) => setState(() => pc['thermal_dialog'] = v),
+                      ),
                     const Padding(
                         padding: EdgeInsets.only(top: 6),
                         child: Text('Bluetooth printer on Windows: pair it, then add it in Windows as a printer on its outgoing COM port '

@@ -41,6 +41,7 @@ class _ShellState extends State<Shell> {
   final _keys = <String, GlobalKey>{};
   Timer? _updTimer;
   int _uv = -1;
+  final Set<String> _visited = {};
   bool _popupOpen = false;
   final _player = AudioPlayer();
 
@@ -77,6 +78,7 @@ class _ShellState extends State<Shell> {
     if (n.kind == 'new') {
       final i = _pageIndex('Issue');
       if (i >= 0) setState(() => app.go(i));
+      await WidgetsBinding.instance.endOfFrame; // the Issue screen may be built just now
       await app.openInIssue?.call(n.pickingId);
     } else if (n.kind == 'received') {
       final i = _pageIndex(app.isStore ? 'Reports' : 'Receiving');
@@ -294,11 +296,16 @@ class _ShellState extends State<Shell> {
     if (_uv != app.userVersion) {
       _uv = app.userVersion;
       _keys.clear(); // the user's own settings / favourites arrived: rebuild the screens
+      _visited.clear();
     }
     final pages = _pages();
     if (app.pageIndex >= pages.length) app.pageIndex = 0;
     final current = pages[app.pageIndex];
-    final body = IndexedStack(index: app.pageIndex, children: [for (final p in pages) p.build()]);
+    // A screen is built the first time it is opened (not all at start-up: faster start, fewer Odoo calls)
+    _visited.add(pages[app.pageIndex].title);
+    _visited.add('Request'); // My requests -> "Open / edit" needs it ready
+    final body = IndexedStack(
+        index: app.pageIndex, children: [for (final p in pages) _visited.contains(p.title) ? p.build() : const SizedBox.shrink()]);
     final mode = app.isStore ? 'Central store' : 'Outlet: ${app.service?.outletName(app.myOutlet) ?? ''}';
 
     if (isWide(context)) {

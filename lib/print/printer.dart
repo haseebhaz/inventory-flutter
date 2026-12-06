@@ -80,15 +80,20 @@ Future<void> printThermal(Report r, Map<String, dynamic> pc) async {
     return;
   }
   final pdf = await pdfRoll(r, paperMm: (pc['paper_mm'] as num?)?.toDouble() ?? 80);
+  if (pc['thermal_dialog'] == true) {
+    await Printing.layoutPdf(onLayout: (_) async => pdf, name: r.title); // Windows print dialog
+    return;
+  }
   final ok = await Printing.directPrintPdf(printer: Printer(url: name), onLayout: (_) async => pdf, name: r.title);
   if (!ok) throw PrintError('The printer "$name" did not accept the job.');
 }
 
-/// A4: straight to the A4 printer from Settings (Windows), otherwise the system print dialog.
+/// A4: the Windows print dialog (choose printer, one / two sided, copies…) unless Settings says
+/// "print straight to the A4 printer"; other platforms: the system print dialog.
 Future<void> printA4(Report r, Map<String, dynamic> pc) async {
   final pdf = await pdfA4(r);
   final name = '${pc['a4_printer'] ?? ''}';
-  if (isWindows && name.isNotEmpty) {
+  if (isWindows && name.isNotEmpty && pc['a4_dialog'] == false) {
     final ok = await Printing.directPrintPdf(printer: Printer(url: name), onLayout: (_) async => pdf, name: r.title);
     if (!ok) throw PrintError('The printer "$name" did not accept the job.');
     return;
