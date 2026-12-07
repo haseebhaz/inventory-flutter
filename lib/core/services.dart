@@ -151,7 +151,11 @@ class Picking {
   bool late = false, sent = false;
   String? sentAt;
   String receiptName = '';
+  /// false: only the heading was read (Issue list) - read the lines with request(id) before use
+  bool linesLoaded = false;
   Picking(this.raw);
+  /// line count shown in lists: the app's lines when read, else Odoo's own move count
+  int get lineCount => linesLoaded ? lines.length : ((raw['move_ids'] as List?)?.length ?? 0);
   int get id => raw['id'] as int;
   String get name => str(raw['name']);
   String get state => str(raw['state']);
@@ -754,6 +758,23 @@ class Service {
     }
   }
 
+  void _setHeader(Picking p) {
+    final (_, ref, run) = parseOrigin(p.origin);
+    final oid = outletOf(p);
+    p.outletId = oid;
+    p.ref = ref;
+    p.run = run ?? issuedRunOf(p.origin);
+    p.outlet = oid != null ? outletName(oid) : '';
+  }
+
+  /// Headings only (shop, dates, state, trip) - no lines: fast lists.
+  Future<List<Picking>> _headers(List<Picking> pickings) async {
+    if (pickings.isEmpty) return pickings;
+    if (direct) await _healCopiedMarkers(pickings);
+    pickings.forEach(_setHeader);
+    return pickings;
+  }
+
   Future<List<Picking>> _attachMoves(List<Picking> pickings) async {
     if (pickings.isEmpty) return pickings;
     if (direct) await _healCopiedMarkers(pickings);
@@ -772,12 +793,8 @@ class Service {
       byPick.putIfAbsent(m2oId(m['picking_id'])!, () => []).add(m);
     }
     for (final p in pickings) {
-      final (_, ref, run) = parseOrigin(p.origin);
-      final oid = outletOf(p);
-      p.outletId = oid;
-      p.ref = ref;
-      p.run = run ?? issuedRunOf(p.origin);
-      p.outlet = oid != null ? outletName(oid) : '';
+      _setHeader(p);
+      p.linesLoaded = true;
       final agg = <int, Line>{};
       for (final m in byPick[p.id] ?? <Rec>[]) {
         final prod = prods[m2oId(m['product_id'])]!;
@@ -824,12 +841,17 @@ class Service {
 
   /// Individual transfers (an open one = what is still to deliver for a request).
   Future<List<Picking>> requests({List<int>? outletIds, DateTime? from, DateTime? to, List<String>? states,
-      String dateField = 'scheduled_date'}) async {
+      String dateField = 'scheduled_date', bool withLines = true}) async {
     final dom = [..._reqDomain()];
+    if (direct && outletIds != null && outletIds.isNotEmpty) {
+      // ask Odoo only for the ticked shops (not every shop's transfers, hidden afterwards)
+      final types = [for (final o in outletIds) typeOf(o)].whereType<int>().toSet().toList();
+      if (types.isNotEmpty) dom.add(['picking_type_id', 'in', types]);
+    }
     if (states != null) dom.add(['state', 'in', states]);
     if (from != null) dom.add([dateField, '>=', dayStartUtc(from)]);
     if (to != null) dom.add([dateField, '<=', dayEndUtc(to)]);
-    var res = await _attachMoves(await _pickings(dom));
+    var res = withLines ? await _attachMoves(await _pickings(dom)) : await _headers(await _pickings(dom));
     if (outletIds != null && outletIds.isNotEmpty) res = res.where((p) => outletIds.contains(p.outletId)).toList();
     await _tripNumbers(res);
     for (final p in res) {

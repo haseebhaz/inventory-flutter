@@ -54,6 +54,7 @@ class _IssuePageState extends State<IssuePage> {
   bool setMode = false;
   int vRun = 1;
   int? selRow;
+  double? loadSecs;
 
   @override
   void initState() {
@@ -94,13 +95,18 @@ class _IssuePageState extends State<IssuePage> {
     _addNewShops();
     if (!_fromSet) from = DateTime.now().subtract(const Duration(days: 1));
     final ids = shops.toList();
+    final sw = Stopwatch()..start();
     final r = await run(context, () async {
+      // Headings only (fast); a request's lines are read when it is opened.
       // accepted requests and kept balances: always, whatever their required date (late orders, old balances)
-      final open = await s.requests(outletIds: ids, states: openStates);
       // new requests: from the From day on, no end (orders after the cut-off are for the day after tomorrow)
-      final news = await s.requests(outletIds: ids, from: from, states: ['draft']);
-      return [...open, ...news];
+      final both = await Future.wait([
+        s.requests(outletIds: ids, states: openStates, withLines: false),
+        s.requests(outletIds: ids, from: from, states: ['draft'], withLines: false),
+      ]);
+      return [...both[0], ...both[1]];
     }, title: 'Load');
+    loadSecs = sw.elapsedMilliseconds / 1000;
     if (r == null || !mounted) return;
     // Direct flow: requests already sent to the shop wait there for Accept - not issuable again.
     final list = r.where((p) => (p.state != 'draft' || p.sent) && !p.awaitingShop).toList()
@@ -125,7 +131,22 @@ class _IssuePageState extends State<IssuePage> {
     if (_hasTyped && !await confirm(context, 'Switch request', 'Issued quantities for ${cur!.outlet} are not validated yet and will be cleared. Switch anyway?')) {
       return;
     }
-    final p = reqs[i];
+    var p = reqs[i];
+    if (!p.linesLoaded) {
+      final full = await run(context, () => s.request(p.id), title: 'Open request');
+      if (full == null || !mounted) return;
+      if (!(openStates.contains(full.state) || full.state == 'draft') || full.awaitingShop) {
+        toast(context, 'That request is no longer open (accepted / issued already?). The list is reloaded.');
+        await load(ask: false);
+        return;
+      }
+      full.late = p.late;
+      full.sent = p.sent;
+      full.sentAt = p.sentAt;
+      p = full;
+      final at = reqs.indexWhere((x) => x.id == p.id);
+      if (at >= 0) reqs[at] = p;
+    }
     setState(() {
       sel = i;
       cur = _Cur(p, p.outletId, p.outlet);
@@ -416,7 +437,7 @@ class _IssuePageState extends State<IssuePage> {
               dense: true,
               title: Text('${p.outlet}  ·  ${p.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
               subtitle: Text('Required ${fmtDt(p.scheduledDate, time: false)}  ·  ${p.tripNo == 1 ? '1st' : 'balance - trip ${p.tripNo}'}'
-                  '  ·  ${p.lines.length} lines${p.requestedBy.isNotEmpty ? '  ·  by ${p.requestedBy}' : ''}${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
+                  '  ·  ${p.lineCount} lines${p.requestedBy.isNotEmpty ? '  ·  by ${p.requestedBy}' : ''}${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
               trailing: Wrap(spacing: 4, children: [
                 if (p.late) statusChip('LATE', Brand.orange),
                 statusChip(isNew ? 'NEW${p.sentAt != null ? ' ${fmtDt(p.sentAt)}' : ''}' : 'Accepted', isNew ? Brand.newBlue : const Color(0xFFE8EEF8)),
@@ -430,7 +451,7 @@ class _IssuePageState extends State<IssuePage> {
   Widget _detail() {
     final c = cur;
     final head = c == null
-        ? '${reqs.length} open requests${reqs.any((p) => p.state == 'draft') ? ' - ${reqs.where((p) => p.state == 'draft').length} NEW (shops can still edit them until you Accept)' : ''}'
+        ? '${reqs.length} open requests${loadSecs != null ? ' (loaded in ${loadSecs!.toStringAsFixed(1)} s)' : ''}${reqs.any((p) => p.state == 'draft') ? ' - ${reqs.where((p) => p.state == 'draft').length} NEW (shops can still edit them until you Accept)' : ''}'
         : c.p == null
             ? '${c.outlet}  -  ISSUE WITHOUT REQUEST'
             : '${c.outlet}  -  request ${c.p!.rootName}  -  trip ${c.p!.tripNo}  (required ${fmtDt(c.p!.scheduledDate, time: false)})'
