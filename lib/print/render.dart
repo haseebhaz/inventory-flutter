@@ -231,11 +231,19 @@ Uint8List escposText(Report r, {int chars = 48, bool cut = true}) {
         out..addAll(_enc(l))..add(10);
       }
     }
+    if (r.title == 'PRINTER TEST') {
+      // width check: choose the largest number whose line prints on ONE line (Settings > Characters per line)
+      out.addAll(_enc('\nWidth check - choose the largest number\nthat prints on ONE line:\n'));
+      for (final n in [32, 42, 48, 56]) {
+        out..addAll(_enc('$n ${'-' * (n - 4)}>|'))..add(10);
+      }
+    }
     if (secs.isEmpty) out.addAll(_enc('No data for the selected filter.\n'));
     for (final s in secs) {
       final idx = [for (var i = 0; i < s.columns.length; i++) if (!s.columns[i].hidden && !s.columns[i].a4Only) i];
       out.add(10);
-      if (s.heading.isNotEmpty) out..addAll(_boldOn)..addAll(_dblH)..addAll(_enc(s.heading))..add(10)..addAll(_normal)..addAll(_boldOff);
+      // normal height: double height overprinted the next line on some printers
+      if (s.heading.isNotEmpty) out..addAll(_boldOn)..addAll(_enc(s.heading))..add(10)..addAll(_boldOff);
       for (final (k, v) in s.meta) {
         for (final l in _wrap('$k: $v', chars)) {
           out..addAll(_enc(l))..add(10);

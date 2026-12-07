@@ -374,6 +374,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       value: pc['cut_paper'] != false,
                       onChanged: (v) => setState(() => pc['cut_paper'] = v),
                       title: const Text('Auto-cut after each shop / department')),
+                  _dd<int>('Characters per line (text mode)', (pc['chars_per_line'] as num?)?.toInt() ?? 48, const [
+                    (32, '32 (58mm)'), (42, '42 (80mm, many printers)'), (48, '48 (80mm)'), (56, '56 (80mm, small font)'),
+                  ], (v) => setState(() => pc['chars_per_line'] = v)),
+                  const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text('Lines broken in two on the paper? Choose a smaller number. Test print shows the right one.',
+                          style: TextStyle(color: Brand.muted, fontSize: 12))),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
                       icon: const Icon(Icons.print),
