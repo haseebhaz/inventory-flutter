@@ -56,6 +56,15 @@ class _RequestPageState extends State<RequestPage> {
   String favMode = 'all';
   List<({int productId, int count, double qty})> fast = [];
   int? favSel;
+  /// phone: chosen chip - '★' favourites, '' all products, else a category
+  String? _phoneCat;
+  /// phone review screen rebuilds with every change on this page
+  final _tick = ValueNotifier(0);
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _tick.value++;
+  }
 
   @override
   void initState() {
@@ -817,14 +826,276 @@ class _RequestPageState extends State<RequestPage> {
           OutlinedButton(onPressed: _removeSelected, child: const Text('Remove line')),
           OutlinedButton(onPressed: () => setState(() => lines.removeWhere((l) => l.qty == 0)), child: const Text('Clear 0-qty')),
           OutlinedButton(onPressed: readonly ? null : () => _save(false), child: const Text('Save draft')),
-          FilledButton(onPressed: readonly ? null : () => _save(true), child: const Text('Submit to store')),
+          FilledButton(style: ctaStyle(), onPressed: readonly ? null : () => _save(true), child: const Text('Submit to store')),
         ]),
       ]),
     );
   }
 
+  // ------------------------------------------------------------ phone layout
+  String _leafCat(P p) {
+    final parts = m2oName(p['categ_id']).split('/').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    return parts.isEmpty ? 'No category' : parts.last;
+  }
+
+  Widget _shopChip() {
+    if (!app.isStore || readonly) return PillChip(s.outletName(outlet), icon: Icons.storefront_outlined);
+    return PopupMenuButton<int>(
+      onSelected: (v) async {
+        outlet = v;
+        await _reloadFavs();
+        if (lines.isEmpty || editingId != null || readonly) await newRequest(confirmDiscard: false);
+        setState(() {});
+      },
+      itemBuilder: (_) => [for (final o in s.outlets()) PopupMenuItem(value: o['location_id'] as int, child: Text(str(o['name'])))],
+      child: IgnorePointer(child: PillChip(s.outletName(outlet), icon: Icons.storefront_outlined, dropdown: true)),
+    );
+  }
+
+  /// Phone: one screen - search, category chips, + / − qty + on each product, Review at the bottom.
+  Widget _phoneProducts() {
+    final favIds = favs.map((f) => f['product_id']).toSet();
+    final cats = (catProducts.map(_leafCat).toSet().toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase())));
+    final chip = _phoneCat ?? (favs.isNotEmpty ? '★' : '');
+    final searching = scan.text.trim().isNotEmpty;
+    List<P> list;
+    if (searching) {
+      list = searchResults;
+    } else if (chip == '★') {
+      list = [for (final f in favs) if (favProducts[f['product_id']] != null) favProducts[f['product_id']]!];
+    } else {
+      list = [for (final p in catProducts) if (chip.isEmpty || _leafCat(p) == chip) p]
+        ..sort((a, b) => str(a['name']).toLowerCase().compareTo(str(b['name']).toLowerCase()));
+    }
+    final (items, vcount) = _oneRowPerProduct(list);
+    final inReq = _inReq;
+    final tmplQty = <int, double>{};
+    for (final l in lines) {
+      final t = m2oId(l.product['product_tmpl_id']) ?? -(l.product['id'] as int);
+      tmplQty[t] = (tmplQty[t] ?? 0) + l.qty;
+    }
+    final n = lines.where((l) => l.qty > 0).length;
+    final tot = lines.fold<double>(0.0, (a, l) => a + l.qty);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        color: Colors.white,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            _shopChip(),
+            readonly ? PillChip(fmtDate(reqDate), icon: Icons.calendar_today) : DateChip(reqDate, (d) => setState(() => reqDate = d)),
+          ]),
+          const SizedBox(height: 4),
+          Text(_cutoffText, style: TextStyle(fontSize: 12, color: cutoffInfo(app.cfg).$2 ? Brand.cta : Brand.muted)),
+          if (status != 'New request')
+            Padding(padding: const EdgeInsets.only(top: 2), child: Text(status, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.blueDark))),
+        ]),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+        child: Row(children: [
+          Expanded(
+            child: TextField(
+              controller: scan,
+              focusNode: scanFocus,
+              decoration: InputDecoration(
+                  hintText: 'Name, code or barcode',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: searching
+                      ? IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () {
+                            scan.clear();
+                            _liveFilter();
+                          })
+                      : null),
+              onChanged: (_) => _liveFilter(),
+              onSubmitted: (_) => _scanEntered(),
+            ),
+          ),
+          if (prn.isAndroid)
+            IconButton(
+                icon: const Icon(Icons.qr_code_scanner, color: Brand.blue),
+                onPressed: () async {
+                  final code = await scanWithCamera(context);
+                  if (code != null) await _scanEntered(code);
+                }),
+        ]),
+      ),
+      if (!searching)
+        SizedBox(
+          height: 44,
+          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(10, 4, 10, 4), children: [
+            for (final k in ['★', '', ...cats]) ...[
+              PillChip(k == '★' ? 'Favourites' : (k.isEmpty ? 'All' : k),
+                  icon: k == '★' ? Icons.star_border : null, selected: chip == k, onTap: () => setState(() => _phoneCat = k)),
+              const SizedBox(width: 6),
+            ],
+          ]),
+        ),
+      Expanded(
+        child: Container(
+          color: Colors.white,
+          child: items.isEmpty
+              ? Center(
+                  child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(chip == '★' && !searching ? 'No favourites yet. Choose All or a category, tap a product and tick Favourite.' : 'No products found.',
+                          textAlign: TextAlign.center, style: const TextStyle(color: Brand.muted))))
+              : ListView.separated(
+                  itemCount: items.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final p = items[i];
+                    final t = m2oId(p['product_tmpl_id']) ?? -(p['id'] as int);
+                    final multi = (vcount[t] ?? 1) > 1;
+                    final q = multi ? tmplQty[t] : inReq[p['id']];
+                    final has = q != null && q > 0;
+                    final f = favs.where((x) => x['product_id'] == p['id']).firstOrNull;
+                    Widget trailing;
+                    if (multi) {
+                      trailing = Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (has) Text(fmtQty(q), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Brand.blueDark)),
+                        const SizedBox(width: 8),
+                        addButton(() => productTapped(p)),
+                      ]);
+                    } else if (has) {
+                      trailing = QtyStepper(q,
+                          onMinus: () => readonly ? _addLine(p, 0) : _setLine(p, q - 1 < 0 ? 0 : q - 1),
+                          onPlus: () => _addLine(p, 1),
+                          onTapQty: () => productTapped(p, exact: true));
+                    } else {
+                      trailing = addButton(() => _addLine(p, numOf(f?['qty']) > 0 ? numOf(f?['qty']) : 1));
+                    }
+                    return Material(
+                      color: has ? Brand.blueTint : Colors.white,
+                      child: InkWell(
+                        onTap: () => productTapped(p, exact: !multi),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 6, 10, 6),
+                          child: Row(children: [
+                            Expanded(
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('${favIds.contains(p['id']) ? '★ ' : ''}${p['name']}',
+                                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 14, fontWeight: has ? FontWeight.w600 : FontWeight.normal)),
+                              Text([_leafCat(p), m2oName(p['uom_id']), _variantNote(p, vcount)].where((e) => e.isNotEmpty).join(' · '),
+                                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                            ])),
+                            trailing,
+                          ]),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ),
+      bottomBar([
+        Expanded(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('$n item${n == 1 ? '' : 's'} · qty ${fmtQty(tot)}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+          Text(readonly ? 'Accepted by the store - read only' : (editingId != null ? 'Saved request - changes not sent yet' : 'Not saved yet'),
+              style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+        ])),
+        FilledButton.icon(style: ctaStyle(), onPressed: _openReview, icon: const Icon(Icons.arrow_forward), label: const Text('Review')),
+      ]),
+    ]);
+  }
+
+  void _openReview() {
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (rc) => Scaffold(
+              appBar: AppBar(title: const Text('Review request')),
+              body: AnimatedBuilder(animation: _tick, builder: (_, __) => _reviewBody(rc)),
+            )));
+  }
+
+  Widget _reviewBody(BuildContext rc) {
+    final shown = [for (var i = 0; i < lines.length; i++) i];
+    final n = lines.where((l) => l.qty > 0).length;
+    final tot = lines.fold<double>(0.0, (a, l) => a + l.qty);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        color: Colors.white,
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${s.outletName(outlet)} · required ${fmtDate(reqDate)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(status, style: const TextStyle(fontSize: 12, color: Brand.blueDark)),
+        ]),
+      ),
+      Expanded(
+        child: Container(
+          color: Colors.white,
+          child: lines.isEmpty
+              ? const Center(child: Text('No products yet - go back and tap + on a product.', style: TextStyle(color: Brand.muted)))
+              : ListView.separated(
+                  itemCount: shown.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, j) {
+                    final l = lines[shown[j]];
+                    final v = variantOf(l.product);
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+                      child: Row(children: [
+                        Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(str(l.product['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+                          Text([if (v.isNotEmpty) v, m2oName(l.product['uom_id'])].join(' · '), style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                        ])),
+                        if (readonly)
+                          Padding(padding: const EdgeInsets.only(right: 12), child: Text(fmtQty(l.qty), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)))
+                        else ...[
+                          QtyStepper(l.qty,
+                              onMinus: () => _setLine(l.product, l.qty - 1 < 0 ? 0 : l.qty - 1),
+                              onPlus: () => _addLine(l.product, 1),
+                              onTapQty: () => productTapped(l.product, exact: true)),
+                          IconButton(
+                              icon: const Icon(Icons.close, color: Brand.muted),
+                              onPressed: () => setState(() => lines.removeWhere((x) => identical(x, l)))),
+                        ],
+                      ]),
+                    );
+                  },
+                ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+        child: TextField(controller: note, enabled: !readonly, decoration: const InputDecoration(hintText: 'Note for the store (optional)')),
+      ),
+      SizedBox(
+        height: 44,
+        child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(10, 4, 10, 4), children: [
+          PillChip('Repeat last', icon: Icons.repeat, onTap: _repeatLast),
+          const SizedBox(width: 6),
+          PillChip('Load favourites', icon: Icons.star_border, onTap: () => _loadFavourites()),
+          const SizedBox(width: 6),
+          PillChip('New request', icon: Icons.add, onTap: () => newRequest()),
+          const SizedBox(width: 6),
+          PillChip('Clear 0-qty', icon: Icons.cleaning_services_outlined, onTap: () => setState(() => lines.removeWhere((l) => l.qty == 0))),
+        ]),
+      ),
+      bottomBar([
+        Expanded(child: Text('$n items · qty ${fmtQty(tot)}', style: const TextStyle(fontWeight: FontWeight.w600))),
+        OutlinedButton(onPressed: readonly ? null : () => _save(false), child: const Text('Save draft')),
+        const SizedBox(width: 8),
+        FilledButton(
+            style: ctaStyle(),
+            onPressed: readonly
+                ? null
+                : () async {
+                    await _save(true);
+                    if (lines.isEmpty && rc.mounted) Navigator.of(rc).maybePop();
+                  },
+            child: const Text('Submit')),
+      ]),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!isWide(context)) return _phoneProducts();
     if (isWide(context)) {
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Expanded(flex: 5, child: _productsPanel()),

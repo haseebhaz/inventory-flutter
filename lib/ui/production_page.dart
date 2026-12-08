@@ -38,6 +38,17 @@ class _ProductionPageState extends State<ProductionPage> {
   Set<String> depts = {}, chosen = {};
   final Set<String> _offDepts = {}; // departments the user switched off (kept when loading again)
 
+  final Set<String> _collapsed = {};
+
+  @override
+  void initState() {
+    super.initState();
+    // phone: load at once (no Load button there)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !isWide(context) && data.isEmpty) load();
+    });
+  }
+
   Future<void> load() async {
     _addNewShops();
     if (!_datesSet) {
@@ -101,6 +112,7 @@ class _ProductionPageState extends State<ProductionPage> {
       }
     }
     final deptKeys = tree.keys.toList()..sort();
+    if (!isWide(context)) return _phone(tree, deptKeys, shopNames);
     return topAndBody(context, [
       const Text('Accepted requests, by REQUIRED date. Print one sheet per department for production.',
           style: TextStyle(color: Brand.muted)),
@@ -117,7 +129,7 @@ class _ProductionPageState extends State<ProductionPage> {
         FilterChip(label: const Text('Include already issued'), selected: inclIssued, onSelected: (v) => setState(() => inclIssued = v)),
         FilledButton(onPressed: load, child: const Text('Load')),
         OutlinedButton.icon(onPressed: () => viewIt(), icon: const Icon(Icons.visibility), label: const Text('View')),
-        OutlinedButton.icon(onPressed: () => printIt(), icon: const Icon(Icons.print), label: const Text('Print production sheets')),
+        FilledButton.icon(style: ctaStyle(), onPressed: () => printIt(), icon: const Icon(Icons.print), label: const Text('Print production sheets')),
         OutlinedButton.icon(onPressed: () => viewIt('picking'), icon: const Icon(Icons.visibility), label: const Text('View picking list')),
         OutlinedButton.icon(onPressed: () => printIt('picking'), icon: const Icon(Icons.checklist), label: const Text('Print picking list')),
       ]),
@@ -201,5 +213,176 @@ class _ProductionPageState extends State<ProductionPage> {
           ),
         ),
     );
+  }
+
+  // ------------------------------------------------------------ phone layout
+  Future<void> _filterSheet() async {
+    await showModalBottomSheet(
+        context: context,
+        showDragHandle: true,
+        builder: (c) => StatefulBuilder(
+            builder: (c, set) => Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Shops', style: TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    ShopChips(s.outlets(), shops, (v) => set(() => shops = v)),
+                    SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Include already issued'),
+                        value: inclIssued,
+                        onChanged: (v) => set(() => inclIssued = v)),
+                    Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton(
+                            onPressed: () {
+                              Navigator.pop(c);
+                              load();
+                            },
+                            child: const Text('Apply'))),
+                  ]),
+                )));
+  }
+
+  Widget _phone(Map<String, Map<int, (Line, Map<int?, double>)>> tree, List<String> deptKeys, Map<int?, String> shopNames) {
+    final all = chosen.length == depts.length && depts.isNotEmpty;
+    Widget kindMenu(String label, IconData icon, bool cta, void Function(String) go) => PopupMenuButton<String>(
+          onSelected: go,
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'production', child: Text('Production sheets (one per department)')),
+            PopupMenuItem(value: 'picking', child: Text('Picking list (one per shop)')),
+          ],
+          child: IgnorePointer(
+              child: cta
+                  ? FilledButton.icon(style: ctaStyle(), onPressed: () {}, icon: Icon(icon), label: Text(label))
+                  : OutlinedButton.icon(onPressed: () {}, icon: Icon(icon), label: Text(label))),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        color: Colors.white,
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        child: Wrap(spacing: 6, runSpacing: 6, children: [
+          DateChip(from, (d) {
+            setState(() {
+              from = d;
+              if (to.isBefore(d)) to = d;
+              _datesSet = true;
+            });
+            load();
+          }, prefix: 'From '),
+          DateChip(to, (d) {
+            setState(() {
+              to = d;
+              _datesSet = true;
+            });
+            load();
+          }, prefix: 'To '),
+          PillChip('${shops.length} shop${shops.length == 1 ? '' : 's'}${inclIssued ? ' · +issued' : ''}', icon: Icons.tune, onTap: _filterSheet),
+          PillChip('', icon: Icons.refresh, onTap: load),
+        ]),
+      ),
+      if (pending.isNotEmpty)
+        Container(
+          margin: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+          padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+          decoration: BoxDecoration(color: Brand.yellow, borderRadius: BorderRadius.circular(10)),
+          child: Row(children: [
+            const Icon(Icons.warning_amber_rounded, color: Color(0xFF8A5A00)),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text('${pending.length} sent request(s) not accepted yet - not included (${pending.map((p) => p.outlet).toSet().join(', ')})',
+                    style: const TextStyle(fontSize: 12.5, color: Color(0xFF6B4500)))),
+            TextButton(onPressed: acceptPending, child: const Text('Accept all')),
+          ]),
+        ),
+      if (depts.isNotEmpty)
+        SizedBox(
+          height: 46,
+          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(10, 6, 10, 4), children: [
+            PillChip('All (${tree.values.fold<int>(0, (a, m) => a + m.length)})',
+                selected: all,
+                onTap: () => setState(() {
+                      if (all) {
+                        chosen = {};
+                        _offDepts.addAll(depts);
+                      } else {
+                        chosen = {...depts};
+                        _offDepts.clear();
+                      }
+                    })),
+            for (final d in deptKeys) ...[
+              const SizedBox(width: 6),
+              PillChip('$d (${tree[d]!.length})',
+                  selected: chosen.contains(d),
+                  onTap: () => setState(() {
+                        if (chosen.contains(d)) {
+                          chosen.remove(d);
+                          _offDepts.add(d);
+                        } else {
+                          chosen.add(d);
+                          _offDepts.remove(d);
+                        }
+                      })),
+            ],
+          ]),
+        ),
+      const SizedBox(height: 4),
+      Expanded(
+        child: Container(
+          color: Colors.white,
+          child: data.isEmpty
+              ? const Center(child: Text('No accepted requests for these dates.', style: TextStyle(color: Brand.muted)))
+              : ListView(children: [
+                  for (final d in deptKeys.where(chosen.contains)) ...[
+                    InkWell(
+                      onTap: () => setState(() => _collapsed.contains(d) ? _collapsed.remove(d) : _collapsed.add(d)),
+                      child: Container(
+                        color: Brand.blueTint,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        child: Row(children: [
+                          Expanded(child: Text(d, style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.blueDark))),
+                          Text('${tree[d]!.length} items', style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                          Icon(_collapsed.contains(d) ? Icons.expand_more : Icons.expand_less, color: Brand.muted),
+                        ]),
+                      ),
+                    ),
+                    if (!_collapsed.contains(d))
+                      for (final e in tree[d]!.values)
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
+                          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.border))),
+                          child: Row(children: [
+                            Expanded(
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text.rich(TextSpan(children: [
+                                TextSpan(text: pname(e.$1.product), style: const TextStyle(fontSize: 14)),
+                                TextSpan(text: '  ${e.$1.uom}', style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                              ])),
+                              const SizedBox(height: 3),
+                              Wrap(spacing: 4, runSpacing: 4, children: [
+                                for (final sid in (e.$2.keys.toList()..sort((a, b) => (shopNames[a] ?? '').compareTo(shopNames[b] ?? ''))))
+                                  if ((e.$2[sid] ?? 0) > 0)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(color: Brand.bg, borderRadius: BorderRadius.circular(6)),
+                                      child: Text('${shopNames[sid] ?? '?'} ${fmtQty(e.$2[sid])}', style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                                    ),
+                              ]),
+                            ])),
+                            const SizedBox(width: 8),
+                            Text(fmtQty(e.$2.values.fold<double>(0.0, (a, b) => a + b)),
+                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Brand.text)),
+                          ]),
+                        ),
+                  ],
+                ]),
+        ),
+      ),
+      bottomBar([
+        Expanded(child: kindMenu('View', Icons.visibility_outlined, false, viewIt)),
+        const SizedBox(width: 8),
+        Expanded(flex: 2, child: kindMenu('Print', Icons.print, true, printIt)),
+      ]),
+    ]);
   }
 }

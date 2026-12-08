@@ -505,3 +505,81 @@ Widget topAndBody(BuildContext context, List<Widget> top, Widget body) {
     ]),
   );
 }
+
+// ----------------------------------------------------------------- phone building blocks
+/// Small rounded chip; [selected] = blue tint. Used for filters and toolbars on phones.
+class PillChip extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final bool selected;
+  final VoidCallback? onTap;
+  final bool dropdown;
+  const PillChip(this.label, {super.key, this.icon, this.selected = false, this.onTap, this.dropdown = false});
+  @override
+  Widget build(BuildContext context) => Material(
+        color: selected ? Brand.blueTint : Colors.white,
+        shape: StadiumBorder(side: BorderSide(color: selected ? Brand.blue : Brand.border)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (icon != null) ...[Icon(icon, size: 16, color: selected ? Brand.blueDark : Brand.text), const SizedBox(width: 5)],
+              Text(label,
+                  style: TextStyle(fontSize: 13, color: selected ? Brand.blueDark : Brand.text, fontWeight: selected ? FontWeight.w600 : FontWeight.normal)),
+              if (dropdown) Icon(Icons.arrow_drop_down, size: 18, color: selected ? Brand.blueDark : Brand.muted),
+            ]),
+          ),
+        ),
+      );
+}
+
+/// Chip that opens the date picker.
+class DateChip extends StatelessWidget {
+  final DateTime value;
+  final ValueChanged<DateTime> onChanged;
+  final String prefix;
+  const DateChip(this.value, this.onChanged, {super.key, this.prefix = ''});
+  @override
+  Widget build(BuildContext context) => PillChip('$prefix${fmtDate(value)}', icon: Icons.calendar_today, onTap: () async {
+        final d = await showDatePicker(
+            context: context, initialDate: value, firstDate: DateTime(2024), lastDate: DateTime.now().add(const Duration(days: 365)));
+        if (d != null) onChanged(d);
+      });
+}
+
+/// − qty + ; tapping the number types a quantity.
+class QtyStepper extends StatelessWidget {
+  final double qty;
+  final VoidCallback onMinus, onPlus, onTapQty;
+  const QtyStepper(this.qty, {super.key, required this.onMinus, required this.onPlus, required this.onTapQty});
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Brand.blue), borderRadius: BorderRadius.circular(20)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          InkWell(onTap: onMinus, child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.remove, size: 18, color: Brand.blueDark))),
+          InkWell(
+              onTap: onTapQty,
+              child: Container(
+                  constraints: const BoxConstraints(minWidth: 34),
+                  alignment: Alignment.center,
+                  child: Text(fmtQty(qty), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Brand.text)))),
+          InkWell(onTap: onPlus, child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.add, size: 18, color: Brand.blueDark))),
+        ]),
+      );
+}
+
+/// Round "+" add button.
+Widget addButton(VoidCallback onTap) => Material(
+      color: Brand.blueTint,
+      shape: const CircleBorder(),
+      child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: const Padding(padding: EdgeInsets.all(7), child: Icon(Icons.add, size: 20, color: Brand.blueDark))),
+    );
+
+/// Bottom action bar of a phone page (white, top border).
+Widget bottomBar(List<Widget> children) => Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Brand.border))),
+      child: Row(children: children),
+    );

@@ -642,7 +642,217 @@ class _IssuePageState extends State<IssuePage> {
         else ...[
           OutlinedButton(onPressed: closeBalance, child: const Text('Close balance')),
           if (cur?.p != null) OutlinedButton.icon(onPressed: saveNow, icon: const Icon(Icons.save_outlined), label: const Text('Save')),
-          FilledButton(onPressed: cur == null ? null : validate, child: const Text('Validate issue')),
+          FilledButton(style: ctaStyle(), onPressed: cur == null ? null : validate, child: const Text('Validate issue')),
+        ],
+      ]),
+    ]);
+  }
+
+  // ------------------------------------------------------------ phone layout
+  void _fillAll() => setState(() {
+        for (final r in rows) {
+          if (!r.extra && (dept.isEmpty || r.dept == dept)) r.iss = r.req;
+        }
+      });
+
+  /// Phone: compact header, one toolbar row, ~10 product rows, bottom bar Save / Validate.
+  Widget _detailPhone() {
+    final c = cur!;
+    final runs = (app.cfg['vehicle_runs'] as num?)?.toInt() ?? 3;
+    final done = rows.where((r) => r.iss > 0).length;
+    final vis = _visible;
+    final depts = (rows.map((r) => r.dept).toSet().toList()..sort());
+    String dl(String d) {
+      final rs = rows.where((r) => d.isEmpty || r.dept == d);
+      return '${d.isEmpty ? 'All depts' : d} (${rs.where((r) => r.iss > 0).length}/${rs.length})';
+    }
+
+    final title = c.p == null ? '${c.outlet} · without request' : '${c.outlet} · ${c.p!.rootName.split('/').last} · trip ${c.p!.tripNo}';
+    final sub = c.p == null
+        ? '$done/${rows.length} lines issued'
+        : 'Required ${fmtDt(c.p!.scheduledDate, time: false)} · $done/${rows.length} lines issued${c.p!.late ? ' · LATE' : ''}${c.isNew ? ' · NEW' : ''}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // header
+      Container(
+        color: Colors.white,
+        padding: const EdgeInsets.fromLTRB(0, 2, 8, 6),
+        child: Row(children: [
+          IconButton(
+              icon: const Icon(Icons.arrow_back, color: Brand.blue),
+              onPressed: () async {
+                if (_hasTyped && !await confirm(context, 'Back', 'Issued quantities are not saved and will be lost.')) return;
+                setState(() {
+                  cur = null;
+                  sel = null;
+                  rows = [];
+                });
+              }),
+          Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+            Text(sub, style: TextStyle(fontSize: 12, color: c.p?.late == true ? Brand.cta : Brand.muted)),
+          ])),
+        ]),
+      ),
+      // search / scan / qty
+      Padding(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+        child: Row(children: [
+          Expanded(
+            child: TextField(
+              controller: scan,
+              focusNode: scanFocus,
+              decoration: InputDecoration(
+                  hintText: 'Find line / scan',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: filter.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => setState(() {
+                                scan.clear();
+                                filter = '';
+                              }))),
+              onChanged: (v) => setState(() => filter = v.trim()),
+              onSubmitted: (_) => scanEntered(),
+            ),
+          ),
+          if (plat.isAndroid)
+            IconButton(
+                icon: const Icon(Icons.qr_code_scanner, color: Brand.blue),
+                onPressed: () async {
+                  final code = await scanWithCamera(context);
+                  if (code != null) {
+                    scan.text = code;
+                    await scanEntered();
+                  }
+                }),
+          SizedBox(
+              width: 54,
+              child: TextField(
+                  decoration: const InputDecoration(hintText: 'Qty'),
+                  textAlign: TextAlign.center,
+                  controller: _qtyCtl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (v) => qty = parseQty(v) ?? 1)),
+        ]),
+      ),
+      // toolbar chips
+      SizedBox(
+        height: 44,
+        child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(10, 4, 10, 4), children: [
+          if (depts.length > 1)
+            PopupMenuButton<String>(
+              onSelected: (v) => setState(() => dept = v),
+              itemBuilder: (_) => [for (final d in ['', ...depts]) PopupMenuItem(value: d, child: Text(dl(d)))],
+              child: IgnorePointer(child: PillChip(dl(depts.contains(dept) ? dept : ''), selected: true, dropdown: true)),
+            ),
+          const SizedBox(width: 6),
+          PopupMenuButton<int>(
+            onSelected: (v) => setState(() => vRun = v),
+            itemBuilder: (_) => [for (var i = 1; i <= runs; i++) PopupMenuItem(value: i, child: Text('Vehicle run $i'))],
+            child: IgnorePointer(child: PillChip('Run $vRun', icon: Icons.local_shipping_outlined, dropdown: true)),
+          ),
+          const SizedBox(width: 6),
+          PillChip(setMode ? '= set qty' : '+ add qty', onTap: () => setState(() => setMode = !setMode)),
+          const SizedBox(width: 6),
+          PillChip('Product', icon: Icons.add, onTap: () => findProduct()),
+        ]),
+      ),
+      // column heads
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: Brand.border), bottom: BorderSide(color: Brand.border))),
+        child: const Row(children: [
+          Expanded(child: Text('Product', style: TextStyle(fontSize: 12, color: Brand.muted))),
+          SizedBox(width: 56, child: Text('Deliver', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Brand.muted))),
+          SizedBox(width: 72, child: Text('Issued', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Brand.muted))),
+        ]),
+      ),
+      // rows
+      Expanded(
+        child: Container(
+          color: Colors.white,
+          child: ListView.separated(
+            itemCount: vis.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (_, j) {
+              final i = vis[j];
+              final r = rows[i];
+              final v = variantOf(r.product);
+              return Material(
+                color: i == selRow ? Brand.blueTint : (_rowColor(r) ?? Colors.white),
+                child: InkWell(
+                  onTap: () => tapRow(i),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Row(children: [
+                      Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(r.name + (r.extra ? '  (extra)' : ''), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+                        Text([if (v.isNotEmpty) v, r.dept, r.uom].where((e) => e.isNotEmpty).join(' · '),
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                      ])),
+                      SizedBox(width: 56, child: Text(fmtQty(r.req), textAlign: TextAlign.right, style: const TextStyle(fontSize: 14))),
+                      const SizedBox(width: 10),
+                      Container(
+                        width: 62,
+                        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 6),
+                        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(6)),
+                        child: Text(fmtQty(r.iss), textAlign: TextAlign.right, style: TextStyle(fontSize: 14, fontWeight: r.iss > 0 ? FontWeight.bold : FontWeight.normal)),
+                      ),
+                    ]),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+      Container(
+        color: Colors.white,
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+        child: Text('To deliver ${fmtQty(rows.fold<double>(0.0, (a, r) => a + r.req))}  ·  issued ${fmtQty(rows.fold<double>(0.0, (a, r) => a + r.iss))}',
+            style: const TextStyle(fontSize: 12, color: Brand.muted)),
+      ),
+      bottomBar([
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.more_horiz),
+          onSelected: (v) {
+            switch (v) {
+              case 'fill':
+                _fillAll();
+              case 'clear':
+                setState(() {
+                  for (final r in rows) {
+                    r.iss = 0;
+                  }
+                });
+              case 'view':
+                printSheet(view: true);
+              case 'print':
+                printSheet();
+              case 'close':
+                closeBalance();
+            }
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'fill', child: Text('Issued = To deliver (${dept.isEmpty ? 'all' : dept})')),
+            const PopupMenuItem(value: 'clear', child: Text('Clear issued')),
+            const PopupMenuItem(value: 'view', child: Text('View issue sheet')),
+            const PopupMenuItem(value: 'print', child: Text('Print issue sheet')),
+            if (!c.isNew) const PopupMenuItem(value: 'close', child: Text('Close balance')),
+          ],
+        ),
+        const SizedBox(width: 6),
+        if (c.isNew)
+          Expanded(child: FilledButton.icon(style: ctaStyle(), onPressed: markSelectedTodo, icon: const Icon(Icons.check), label: const Text('Accept')))
+        else ...[
+          if (c.p != null) ...[
+            Expanded(child: OutlinedButton.icon(onPressed: saveNow, icon: const Icon(Icons.save_outlined), label: const Text('Save'))),
+            const SizedBox(width: 8),
+          ],
+          Expanded(flex: 2, child: FilledButton(style: ctaStyle(), onPressed: validate, child: const Text('Validate issue'))),
         ],
       ]),
     ]);
@@ -650,6 +860,7 @@ class _IssuePageState extends State<IssuePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (cur != null && !isWide(context)) return _detailPhone();
     if (cur == null && isWide(context)) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _filters(),
