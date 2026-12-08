@@ -77,7 +77,7 @@ class _IssuePageState extends State<IssuePage> {
       if (cur?.p?.id == id) return;
       if (_hasTyped &&
           !await confirm(context, 'Open request',
-              'Issued quantities for ${cur!.outlet} are not validated yet and will be cleared. Open the new request anyway?')) {
+              'Issued quantities for ${cur!.outlet} are not saved and will be lost. Open the new request anyway?')) {
         return;
       }
       setState(() => rows = []); // already confirmed: no second question
@@ -102,7 +102,7 @@ class _IssuePageState extends State<IssuePage> {
 
   Future<void> load({bool ask = true}) async {
     if (ask && _hasTyped &&
-        !await confirm(context, 'Load requests', 'Issued quantities for ${cur!.outlet} are not validated yet and will be cleared. Load anyway?')) {
+        !await confirm(context, 'Load requests', 'Issued quantities for ${cur!.outlet} are not saved and will be lost. Load anyway?')) {
       return;
     }
     _addNewShops();
@@ -139,7 +139,37 @@ class _IssuePageState extends State<IssuePage> {
     });
   }
 
-  bool get _hasTyped => rows.any((r) => r.iss > 0);
+  /// Issued quantities as last opened / saved: anything else on screen is unsaved.
+  List<double> _base = [];
+  bool get _hasTyped => [for (var i = 0; i < rows.length; i++) i].any((i) => rows[i].iss != (i < _base.length ? _base[i] : 0));
+
+  /// Save the issued quantities in Odoo without issuing (like Save in Odoo); continue later on any device.
+  Future<void> saveNow() async {
+    final c = cur;
+    if (c == null) return;
+    if (c.p == null) {
+      toast(context, 'An issue without request cannot be saved - validate it when ready.');
+      return;
+    }
+    final issued = {for (final r in rows) if (!r.extra) r.product['id'] as int: r.iss};
+    final extra = [for (final r in rows) if (r.extra && r.iss > 0) (r.product, r.iss)];
+    final p = await run(context, () async {
+      await s.saveIssue(c.p!.id, issued, extra: extra);
+      return s.request(c.p!.id);
+    }, title: 'Save');
+    if (p == null || !mounted) return;
+    p.late = c.p!.late;
+    p.sent = c.p!.sent;
+    p.sentAt = c.p!.sentAt;
+    final at = reqs.indexWhere((x) => x.id == p.id);
+    setState(() {
+      if (at >= 0) reqs[at] = p;
+      cur = _Cur(p, p.outletId, p.outlet);
+      rows = [for (final l in p.lines) rp.IssueRow(l.product, l.code, l.barcode, l.name, l.department, l.uom, l.requested, l.saved, false)];
+      _base = [for (final r in rows) r.iss];
+    });
+    toast(context, 'Saved in Odoo - not issued yet. Open this request again later to continue.');
+  }
 
   Future<void> open(int i) async {
     if (cur?.p?.id == reqs[i].id) return;
@@ -147,7 +177,7 @@ class _IssuePageState extends State<IssuePage> {
       toast(context, '${reqs[i].outlet} is still adding products in Odoo. It opens about ${odooMinutesLeft(reqs[i].raw)} min after their last change (tap Load requests).');
       return;
     }
-    if (_hasTyped && !await confirm(context, 'Switch request', 'Issued quantities for ${cur!.outlet} are not validated yet and will be cleared. Switch anyway?')) {
+    if (_hasTyped && !await confirm(context, 'Switch request', 'Issued quantities for ${cur!.outlet} are not saved and will be lost. Switch anyway?')) {
       return;
     }
     var p = reqs[i];
@@ -169,7 +199,9 @@ class _IssuePageState extends State<IssuePage> {
     setState(() {
       sel = i;
       cur = _Cur(p, p.outletId, p.outlet);
-      rows = [for (final l in p.lines) rp.IssueRow(l.product, l.code, l.barcode, l.name, l.department, l.uom, l.requested, 0, false)];
+      // quantities saved earlier (Save) come back
+      rows = [for (final l in p.lines) rp.IssueRow(l.product, l.code, l.barcode, l.name, l.department, l.uom, l.requested, l.saved, false)];
+      _base = [for (final r in rows) r.iss];
       dept = '';
       selRow = null;
     });
@@ -178,7 +210,7 @@ class _IssuePageState extends State<IssuePage> {
 
   Future<bool> newUnrequested() async {
     final outs = s.outlets();
-    if (_hasTyped && !await confirm(context, 'New issue', 'Issued quantities on screen are not validated yet and will be cleared. Continue?')) return false;
+    if (_hasTyped && !await confirm(context, 'New issue', 'Issued quantities on screen are not saved and will be lost. Continue?')) return false;
     if (!mounted) return false;
     final o = await showDialog<Map<String, dynamic>>(
         context: context,
@@ -609,6 +641,7 @@ class _IssuePageState extends State<IssuePage> {
           FilledButton.icon(onPressed: markSelectedTodo, icon: const Icon(Icons.check), label: const Text('Accept'))
         else ...[
           OutlinedButton(onPressed: closeBalance, child: const Text('Close balance')),
+          if (cur?.p != null) OutlinedButton.icon(onPressed: saveNow, icon: const Icon(Icons.save_outlined), label: const Text('Save')),
           FilledButton(onPressed: cur == null ? null : validate, child: const Text('Validate issue')),
         ],
       ]),
@@ -640,7 +673,7 @@ class _IssuePageState extends State<IssuePage> {
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
               onPressed: () async {
-                if (_hasTyped && !await confirm(context, 'Back', 'Issued quantities are not validated yet and will be cleared.')) return;
+                if (_hasTyped && !await confirm(context, 'Back', 'Issued quantities are not saved and will be lost.')) return;
                 setState(() {
                   cur = null;
                   sel = null;

@@ -148,6 +148,8 @@ class Line {
   final String code, barcode, name, uom, department;
   double requested = 0, issued = 0, allDemand = 0, pending = 0, short = 0, over = 0;
   double received = 0, inTransit = 0;
+  /// Issue saved in Odoo but not validated yet (quantity on picked moves of an open transfer)
+  double saved = 0;
   final List<Rec> moves = [];
   final List<(String, double)> trips = [];
   Line(this.productId, this.product, this.code, this.barcode, this.name, this.uom, this.department);
@@ -832,6 +834,9 @@ class Service {
         ln.requested = r;
         ln.issued = i;
         ln.allDemand = ln.moves.fold(0.0, (a, m) => a + numOf(m['product_uom_qty']));
+        ln.saved = ln.moves
+            .where((m) => m['picked'] == true && m['state'] != 'cancel' && m['state'] != 'done')
+            .fold(0.0, (a, m) => a + numOf(m['quantity']));
       }
       // lines with nothing requested and nothing issued (Odoo templates with 0 qty) are hidden
       p.lines = agg.values.where((l) => l.allDemand > 0 || l.issued > 0).toList();
@@ -1049,13 +1054,40 @@ class Service {
   /// Returns (receipt id, open balance id or null).
   Future<(int?, int?)> issue(int pickingId, Map<int, double> issued,
       {List<(Rec, double)> extra = const [], bool keepBalance = true, int run = 1}) async {
-    var pk = await request(pickingId);
+    final pk = await request(pickingId);
     if (pk == null) throw AppError('Request not found.');
     if (pk.state == 'draft') throw AppError('This request is still a draft at the outlet (not accepted yet).');
     if (!openStates.contains(pk.state)) throw AppError('This request is already issued or cancelled.');
     if (pk.awaitingShop) throw AppError('This request is already on the way. The shop accepts it in Receiving first.');
     final total = issued.values.fold(0.0, (a, b) => a + b) + extra.fold(0.0, (a, e) => a + e.$2);
     if (total <= 0) throw AppError('Nothing to issue: all issued quantities are 0.');
+    await _writeIssued(pk, issued, extra);
+    if (direct) {
+      // The shop validates when the goods arrive (Receiving -> Accept); remember this trip on the request.
+      final o = stripIssue((await c.read('stock.picking', [pickingId], ['origin'])).first['origin']);
+      await c.write('stock.picking', [pickingId],
+          {'origin': '$o|ISSUED@${nowUtc()}|RUN=$run|BAL=${keepBalance ? 'keep' : 'close'}'});
+      return (null, null);
+    }
+    await _runValidate(pickingId, keepBalance: keepBalance);
+    final rid = await ensureReceipt(pickingId, run: run);
+    final bo = await c.searchRead('stock.picking', [['backorder_id', '=', pickingId], ['state', 'in', openStates]], ['id'], limit: 1);
+    return (rid, bo.isEmpty ? null : bo.first['id'] as int);
+  }
+
+  /// Save the issued quantities on the transfer WITHOUT issuing (like Save in Odoo): they are
+  /// there again when the request is opened later, on any device.
+  Future<void> saveIssue(int pickingId, Map<int, double> issued, {List<(Rec, double)> extra = const []}) async {
+    final pk = await request(pickingId);
+    if (pk == null) throw AppError('Request not found.');
+    if (pk.state == 'draft') throw AppError('Accept this NEW request first, then save.');
+    if (!openStates.contains(pk.state) || pk.awaitingShop) throw AppError('This request is already issued or cancelled.');
+    await _writeIssued(pk, issued, extra);
+  }
+
+  /// Issued quantities onto the open transfer's moves (extra products become new lines).
+  Future<void> _writeIssued(Picking pk, Map<int, double> issued, List<(Rec, double)> extra) async {
+    final pickingId = pk.id;
     final src = m2oId(pk.raw['location_id'])!, dest = m2oId(pk.raw['location_dest_id'])!;
     issued = Map.of(issued);
     if (extra.isNotEmpty) {
@@ -1078,17 +1110,6 @@ class Service {
         await c.write('stock.move', [live[i]['id'] as int], {'quantity': q, 'picked': q > 0});
       }
     }
-    if (direct) {
-      // The shop validates when the goods arrive (Receiving -> Accept); remember this trip on the request.
-      final o = stripIssue((await c.read('stock.picking', [pickingId], ['origin'])).first['origin']);
-      await c.write('stock.picking', [pickingId],
-          {'origin': '$o|ISSUED@${nowUtc()}|RUN=$run|BAL=${keepBalance ? 'keep' : 'close'}'});
-      return (null, null);
-    }
-    await _runValidate(pickingId, keepBalance: keepBalance);
-    final rid = await ensureReceipt(pickingId, run: run);
-    final bo = await c.searchRead('stock.picking', [['backorder_id', '=', pickingId], ['state', 'in', openStates]], ['id'], limit: 1);
-    return (rid, bo.isEmpty ? null : bo.first['id'] as int);
   }
 
   // ------------------------------------------------------------- RECEIPT
