@@ -55,6 +55,19 @@ class _IssuePageState extends State<IssuePage> {
   int vRun = 1;
   int? selRow;
   double? loadSecs;
+  /// Accepted requests required more than [oldDays] days ago are hidden until "Show" is tapped.
+  static const oldDays = 10;
+  List<Picking> _all = [];
+  bool showOld = false;
+  int get _oldCount => _all.length - _shown(_all).length;
+  bool _isOld(Picking p) {
+    if (p.state == 'draft') return false;
+    final d = utcToLocal(p.raw['scheduled_date']);
+    final now = DateTime.now();
+    return d != null && d.isBefore(DateTime(now.year, now.month, now.day).subtract(const Duration(days: oldDays)));
+  }
+
+  List<Picking> _shown(List<Picking> all) => showOld ? all : all.where((p) => !_isOld(p)).toList();
 
   @override
   void initState() {
@@ -118,7 +131,8 @@ class _IssuePageState extends State<IssuePage> {
         return y != 0 ? y : a.id.compareTo(b.id);
       });
     setState(() {
-      reqs = list;
+      _all = list;
+      reqs = _shown(list);
       sel = null;
       cur = null;
       rows = [];
@@ -435,9 +449,24 @@ class _IssuePageState extends State<IssuePage> {
       ]);
 
   Widget _list() => ListView.separated(
-        itemCount: reqs.length,
+        itemCount: reqs.length + (_oldCount > 0 || showOld ? 1 : 0),
         separatorBuilder: (_, __) => const SizedBox(height: 4),
         itemBuilder: (c, i) {
+          if (i == reqs.length) {
+            return Center(
+                child: TextButton.icon(
+                    icon: Icon(showOld ? Icons.visibility_off : Icons.visibility),
+                    label: Text(showOld
+                        ? 'Hide accepted requests required more than $oldDays days ago'
+                        : '+$_oldCount older accepted request${_oldCount == 1 ? '' : 's'} hidden (required more than $oldDays days ago) - Show'),
+                    onPressed: () => setState(() {
+                          final id = cur?.p?.id;
+                          showOld = !showOld;
+                          reqs = _shown(_all);
+                          final at = id == null ? -1 : reqs.indexWhere((x) => x.id == id);
+                          sel = at >= 0 ? at : null;
+                        })));
+          }
           final p = reqs[i];
           final isNew = p.state == 'draft';
           return Card(
