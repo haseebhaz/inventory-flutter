@@ -33,7 +33,24 @@ const rcvStateLabel = {
 
 const productFields = ['id', 'display_name', 'name', 'default_code', 'barcode', 'uom_id', 'categ_id', 'tracking', 'type', 'product_tmpl_id'];
 
-const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_done', 'create_date', 'note',
+/// A request typed in Odoo itself has no Send button: it counts as sent once nobody has changed
+/// it for this long (the shop is still adding products before that).
+const odooQuietMinutes = 30;
+
+/// Draft made in Odoo, changed less than [odooQuietMinutes] ago: still being entered.
+bool odooEntering(Rec raw) {
+  if (str(raw['state']) != 'draft' || str(raw['origin']).startsWith(reqPrefix)) return false;
+  final w = utcToLocal(raw['write_date']) ?? utcToLocal(raw['create_date']);
+  return w != null && DateTime.now().difference(w).inMinutes < odooQuietMinutes;
+}
+
+/// Minutes left before an Odoo draft counts as sent.
+int odooMinutesLeft(Rec raw) {
+  final w = utcToLocal(raw['write_date']) ?? utcToLocal(raw['create_date']);
+  return w == null ? 0 : (odooQuietMinutes - DateTime.now().difference(w).inMinutes).clamp(1, odooQuietMinutes);
+}
+
+const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_done', 'create_date', 'write_date', 'note',
   'location_id', 'location_dest_id', 'create_uid', 'move_ids', 'backorder_id', 'partner_id', 'picking_type_id'];
 
 /// Settings every device must share (kept once in Odoo); the rest stays per device.
@@ -168,6 +185,8 @@ class Picking {
   /// Direct flow: issued by the store, waiting for the shop to accept.
   String? get issuedAt => issuedAtOf(raw['origin']);
   bool get awaitingShop => issuedAt != null && openStates.contains(state);
+  /// made in Odoo and changed in the last 30 minutes: the shop may still be adding products
+  bool get entering => odooEntering(raw);
 }
 
 /// One outlet request = original transfer + backorders.
@@ -684,8 +703,12 @@ class Service {
   /// Store accepts sent requests (Odoo "Mark as To Do"): the outlet can't edit them any more.
   Future<int> markTodo(List<int> ids) async {
     var done = 0;
-    for (final pk in await c.read('stock.picking', ids, ['state', 'origin'])) {
+    for (final pk in await c.read('stock.picking', ids, ['state', 'origin', 'write_date', 'create_date', 'name'])) {
       if (pk['state'] != 'draft') continue;
+      if (odooEntering(pk)) {
+        throw AppError('${pk['name']} is still being entered in Odoo (changed less than $odooQuietMinutes minutes ago). '
+            'It can be accepted in about ${odooMinutesLeft(pk)} min, when the shop has finished.');
+      }
       // App requests must be sent first; requests made in Odoo itself (direct flow) can be accepted as they are.
       final fromApp = str(pk['origin']).startsWith(reqPrefix);
       if (fromApp && splitSent(pk['origin']).$2 == null) throw AppError('This request was not sent by the outlet yet (still a draft).');
@@ -856,7 +879,7 @@ class Service {
     await _tripNumbers(res);
     for (final p in res) {
       p.sentAt = splitSent(p.origin).$2;
-      p.sent = p.sentAt != null || p.state != 'draft' || !p.origin.startsWith(reqPrefix);
+      p.sent = p.sentAt != null || p.state != 'draft' || (!p.origin.startsWith(reqPrefix) && !p.entering);
       p.late = p.tripNo == 1 && !p.note.contains(noRequestNote) && isLate(cfg, p.sentAt ?? p.raw['create_date'], p.scheduledDate);
     }
     return res;
@@ -946,7 +969,7 @@ class Service {
     }
     String state;
     if (root.state == 'draft') {
-      state = splitSent(root.origin).$2 != null || !root.origin.startsWith(reqPrefix) ? stSent : stDraft;
+      state = splitSent(root.origin).$2 != null || (!root.origin.startsWith(reqPrefix) && !root.entering) ? stSent : stDraft;
     } else if (onTheWay) {
       state = 'On the way';
     } else if (deliveries.isEmpty && open == null) {

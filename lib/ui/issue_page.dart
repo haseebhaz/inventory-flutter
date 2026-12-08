@@ -109,7 +109,8 @@ class _IssuePageState extends State<IssuePage> {
     loadSecs = sw.elapsedMilliseconds / 1000;
     if (r == null || !mounted) return;
     // Direct flow: requests already sent to the shop wait there for Accept - not issuable again.
-    final list = r.where((p) => (p.state != 'draft' || p.sent) && !p.awaitingShop).toList()
+    // Odoo drafts still being typed are listed (grey) but cannot be opened / accepted yet.
+    final list = r.where((p) => (p.state != 'draft' || p.sent || p.entering) && !p.awaitingShop).toList()
       ..sort((a, b) {
         final x = (a.state == 'draft' ? 0 : 1).compareTo(b.state == 'draft' ? 0 : 1);
         if (x != 0) return x;
@@ -128,6 +129,10 @@ class _IssuePageState extends State<IssuePage> {
 
   Future<void> open(int i) async {
     if (cur?.p?.id == reqs[i].id) return;
+    if (reqs[i].entering) {
+      toast(context, '${reqs[i].outlet} is still adding products in Odoo. It opens about ${odooMinutesLeft(reqs[i].raw)} min after their last change (tap Load requests).');
+      return;
+    }
     if (_hasTyped && !await confirm(context, 'Switch request', 'Issued quantities for ${cur!.outlet} are not validated yet and will be cleared. Switch anyway?')) {
       return;
     }
@@ -283,7 +288,7 @@ class _IssuePageState extends State<IssuePage> {
   }
 
   Future<void> markAllTodo() async {
-    final news = reqs.where((p) => p.state == 'draft').toList();
+    final news = reqs.where((p) => p.state == 'draft' && !p.entering).toList();
     if (news.isEmpty) {
       toast(context, 'No NEW requests (tap Load requests to refresh).');
       return;
@@ -432,15 +437,15 @@ class _IssuePageState extends State<IssuePage> {
           final p = reqs[i];
           final isNew = p.state == 'draft';
           return Card(
-            color: i == sel ? const Color(0xFFE3EEFF) : (p.late ? Brand.orange : isNew ? Brand.newBlue : Colors.white),
+            color: i == sel ? const Color(0xFFE3EEFF) : (p.entering ? Brand.grey : p.late ? Brand.orange : isNew ? Brand.newBlue : Colors.white),
             child: ListTile(
               dense: true,
               title: Text('${p.outlet}  ·  ${p.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
               subtitle: Text('Required ${fmtDt(p.scheduledDate, time: false)}  ·  ${p.tripNo == 1 ? '1st' : 'balance - trip ${p.tripNo}'}'
                   '  ·  ${p.lineCount} lines${p.requestedBy.isNotEmpty ? '  ·  by ${p.requestedBy}' : ''}${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
               trailing: Wrap(spacing: 4, children: [
-                if (p.late) statusChip('LATE', Brand.orange),
-                statusChip(isNew ? 'NEW${p.sentAt != null ? ' ${fmtDt(p.sentAt)}' : ''}' : 'Accepted', isNew ? Brand.newBlue : const Color(0xFFE8EEF8)),
+                if (p.late && !p.entering) statusChip('LATE', Brand.orange),
+                if (p.entering) statusChip('Being entered in Odoo', Brand.grey) else statusChip(isNew ? 'NEW${p.sentAt != null ? ' ${fmtDt(p.sentAt)}' : ''}' : 'Accepted', isNew ? Brand.newBlue : const Color(0xFFE8EEF8)),
               ]),
               onTap: () => open(i),
             ),
