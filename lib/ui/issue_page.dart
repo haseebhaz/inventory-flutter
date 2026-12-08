@@ -156,6 +156,7 @@ class _IssuePageState extends State<IssuePage> {
       sel = i;
       cur = _Cur(p, p.outletId, p.outlet);
       rows = [for (final l in p.lines) rp.IssueRow(l.product, l.code, l.barcode, l.name, l.department, l.uom, l.requested, 0, false)];
+      dept = '';
       selRow = null;
     });
     scanFocus.requestFocus();
@@ -204,12 +205,14 @@ class _IssuePageState extends State<IssuePage> {
 
   /// Typed text filters the lines as you type (name, variant, code or barcode; every word must match).
   String filter = '';
+  /// Department filter ('' = all departments)
+  String dept = '';
   List<int> get _visible {
     final words = filter.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.isEmpty) return [for (var i = 0; i < rows.length; i++) i];
     return [
       for (var i = 0; i < rows.length; i++)
-        if (words.every((w) => '${rows[i].name} ${variantOf(rows[i].product)} ${rows[i].code} ${rows[i].barcode}'.toLowerCase().contains(w))) i
+        if ((dept.isEmpty || rows[i].dept == dept) &&
+            words.every((w) => '${rows[i].name} ${variantOf(rows[i].product)} ${rows[i].code} ${rows[i].barcode}'.toLowerCase().contains(w))) i
     ];
   }
 
@@ -220,6 +223,7 @@ class _IssuePageState extends State<IssuePage> {
     if (text.isEmpty || cur == null) return;
     for (var i = 0; i < rows.length; i++) {
       if (text == rows[i].barcode || text == rows[i].code) {
+        if (dept.isNotEmpty && rows[i].dept != dept) setState(() => dept = ''); // scanned from another department: show it
         _apply(i, qty);
         scanFocus.requestFocus();
         return;
@@ -453,6 +457,22 @@ class _IssuePageState extends State<IssuePage> {
         },
       );
 
+  /// Department drop-down: "Cakes (3/12)" = 3 of 12 lines issued.
+  Widget _deptFilter() {
+    final depts = (rows.map((r) => r.dept).toSet().toList()..sort());
+    if (depts.length < 2) return const SizedBox.shrink();
+    String lbl(String d) {
+      final rs = rows.where((r) => d.isEmpty || r.dept == d);
+      return '${d.isEmpty ? 'All departments' : d}  (${rs.where((r) => r.iss > 0).length}/${rs.length})';
+    }
+
+    return DropdownButton<String>(
+      value: depts.contains(dept) ? dept : '',
+      items: [for (final d in ['', ...depts]) DropdownMenuItem(value: d, child: Text(lbl(d)))],
+      onChanged: (v) => setState(() => dept = v ?? ''),
+    );
+  }
+
   Widget _detail() {
     final c = cur;
     final head = c == null
@@ -519,6 +539,7 @@ class _IssuePageState extends State<IssuePage> {
           onChanged: (v) => setState(() => vRun = v ?? 1),
         ),
         OutlinedButton.icon(onPressed: () => findProduct(), icon: const Icon(Icons.add), label: const Text('Find / add product')),
+        _deptFilter(),
       ]),
       const SizedBox(height: 6),
       Expanded(
@@ -540,11 +561,12 @@ class _IssuePageState extends State<IssuePage> {
       Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.end, children: [
         OutlinedButton(
             onPressed: () => setState(() {
+                  // with a department chosen: only that department's lines
                   for (final r in rows) {
-                    if (!r.extra) r.iss = r.req;
+                    if (!r.extra && (dept.isEmpty || r.dept == dept)) r.iss = r.req;
                   }
                 }),
-            child: const Text('Issued = To deliver (all)')),
+            child: Text('Issued = To deliver (${dept.isEmpty ? 'all' : dept})')),
         OutlinedButton(
             onPressed: () => setState(() {
                   for (final r in rows) {
