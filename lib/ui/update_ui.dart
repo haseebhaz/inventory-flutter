@@ -28,20 +28,26 @@ Future<void> checkUpdates(BuildContext context, {bool manual = false}) async {
     // an earlier attempt for this same version did not take effect (old app still running): don't loop
     final prefs = await SharedPreferences.getInstance();
     final tried = prefs.getInt('update_tried_build') ?? 0;
-    if (tried >= upd.build && !manual) {
+    var visible = false;
+    if (tried >= upd.build) {
+      final why = await lastUpdateLog();
       if (!context.mounted) return;
       final again = await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
                 title: Text('Update ${upd.version} did not install'),
-                content: Text('The automatic update did not finish on this device.\n\n'
-                    'Please install it once with the installer from $updateUrl (Windows: "Download installer").'),
+                content: SingleChildScrollView(
+                    child: Text('The automatic update did not finish on this device.\n\n'
+                        '${updatePlatform == 'windows' ? 'Try again opens the installer window: click Next / Install, the app opens again afterwards.\n'
+                            'Or install it from $updateUrl ("Download installer for Windows").' : 'Please install it from $updateUrl.'}'
+                        '${why.isNotEmpty ? '\n\nReason (for IT):\n$why' : ''}')),
                 actions: [
                   TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Later')),
                   FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Try again')),
                 ],
               ));
       if (again != true) return;
+      visible = true;
     }
     if (!context.mounted) return;
     final go = await showDialog<bool>(
@@ -85,7 +91,7 @@ Future<void> checkUpdates(BuildContext context, {bool manual = false}) async {
       nav.pop();
       open = false;
       await prefs.setInt('update_tried_build', upd.build);
-      await installUpdate(f);
+      await installUpdate(f, visible: visible);
     } catch (e) {
       if (open) nav.pop();
       if (context.mounted) await message(context, 'Update not installed', '$e');

@@ -83,10 +83,37 @@ Future<void> _verifySignature(UpdateInfo u) async {
   if (!ok) throw UpdateError('The update is NOT signed by Carawan - not installed. Tell IT.');
 }
 
+/// Windows: %LOCALAPPDATA%\InventoryUpdates (antivirus rules often block programs started from
+/// %TEMP%); elsewhere the temporary folder.
+Future<Directory> _updDir() async {
+  final la = Platform.isWindows ? Platform.environment['LOCALAPPDATA'] : null;
+  if (la != null && la.isNotEmpty) return Directory('$la\\InventoryUpdates');
+  return Directory('${(await getTemporaryDirectory()).path}${Platform.pathSeparator}inventory_update');
+}
+
+/// Why the last Windows update failed: the end of the installer's log (or the old updater's error).
+Future<String> lastUpdateLog() async {
+  if (!Platform.isWindows) return '';
+  final dirs = [await _updDir(), Directory('${(await getTemporaryDirectory()).path}\\inventory_update')];
+  for (final d in dirs) {
+    for (final n in ['setup.log', 'update_error.txt']) {
+      final f = File('${d.path}\\$n');
+      try {
+        if (await f.exists()) {
+          final lines = (await f.readAsLines()).where((l) => l.trim().isNotEmpty).toList();
+          final tail = lines.length > 8 ? lines.sublist(lines.length - 8) : lines;
+          return '$n:\n${tail.join('\n')}';
+        }
+      } catch (_) {}
+    }
+  }
+  return 'No installer log found: the installer did not start (blocked by Windows or the antivirus?).';
+}
+
 /// Download to a temporary file, check signature + SHA-256. [progress] gets 0..1.
 Future<File> downloadUpdate(UpdateInfo u, void Function(double) progress) async {
   await _verifySignature(u);
-  final dir = Directory('${(await getTemporaryDirectory()).path}${Platform.pathSeparator}inventory_update');
+  final dir = await _updDir();
   if (await dir.exists()) await dir.delete(recursive: true);
   await dir.create(recursive: true);
   final f = File('${dir.path}${Platform.pathSeparator}${u.file}');
@@ -131,7 +158,7 @@ String? windowsInstallProblem() {
 
 /// Install the verified file. Windows: closes the app, copies the new files over, restarts.
 /// Android: opens the system installer (the user taps Install).
-Future<void> installUpdate(File f) async {
+Future<void> installUpdate(File f, {bool visible = false}) async {
   if (Platform.isAndroid) {
     final r = await OpenFilex.open(f.path, type: 'application/vnd.android.package-archive');
     if (r.type != ResultType.done) {
@@ -144,8 +171,13 @@ Future<void> installUpdate(File f) async {
   if (f.path.toLowerCase().endsWith('.exe')) {
     // The company installer, silently: it closes this app (Restart Manager), replaces every file,
     // and opens the app again. Per user, no admin password. Log: %TEMP%\inventory_update\setup.log
+    // visible: the normal installer window (Next / Install) - used by "Try again" after a failure
+    final log = '/LOG=${f.parent.path}\\setup.log';
     await Process.start(
-        f.path, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/FORCECLOSEAPPLICATIONS', '/LOG=${f.parent.path}\\setup.log'],
+        f.path,
+        visible
+            ? ['/SP-', '/NORESTART', '/CLOSEAPPLICATIONS', log]
+            : ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/FORCECLOSEAPPLICATIONS', log],
         mode: ProcessStartMode.detached);
     await Future.delayed(const Duration(milliseconds: 300));
     exit(0);
