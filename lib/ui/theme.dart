@@ -9,7 +9,7 @@ class Brand {
   static const navy = Color(0xFF12224A);
   static const navy2 = Color(0xFF1C3166);
   static const text = Color(0xFF1B2236);
-  static const muted = Color(0xFF6B7385);
+  static const muted = Color(0xFF5B6475);
   static const border = Color(0xFFDCE3EE);
   static const bg = Color(0xFFEEF2F8);
   /// main action of a screen (Validate issue, Submit, Print)

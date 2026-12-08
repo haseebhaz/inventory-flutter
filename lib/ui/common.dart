@@ -1,5 +1,6 @@
 // Shared widgets: error handling, quantity pop-up, product search, print chooser, tables.
 import 'dart:async';
+import 'dart:ui' show FontFeature;
 import '../platform/platform.dart' as plat;
 
 import 'package:flutter/material.dart';
@@ -507,6 +508,61 @@ Widget topAndBody(BuildContext context, List<Widget> top, Widget body) {
 }
 
 // ----------------------------------------------------------------- phone building blocks
+/// equal-width digits: quantities line up in columns
+const tabular = [FontFeature.tabularFigures()];
+
+/// Second line under a name on phones (12.5 px, readable grey).
+const subStyle = TextStyle(fontSize: 12.5, color: Brand.muted);
+
+/// Continuous camera scanning: stays open, every barcode calls [onCode] (same code again after 1.5 s),
+/// with a click and a short vibration. Returns when the user closes it.
+Future<void> scanContinuous(BuildContext context, Future<String?> Function(String code) onCode) async {
+  String? last;
+  var lastAt = DateTime(2000);
+  final log = ValueNotifier<List<String>>([]);
+  var busy = false;
+  await Navigator.push(
+      context,
+      MaterialPageRoute(
+          builder: (c) => Scaffold(
+                appBar: AppBar(title: const Text('Scan - camera stays open')),
+                body: Column(children: [
+                  Expanded(
+                    child: MobileScanner(onDetect: (cap) async {
+                      final v = cap.barcodes.isNotEmpty ? cap.barcodes.first.rawValue : null;
+                      if (v == null || v.isEmpty || busy) return;
+                      final now = DateTime.now();
+                      if (v == last && now.difference(lastAt).inMilliseconds < 1500) return;
+                      last = v;
+                      lastAt = now;
+                      busy = true;
+                      try {
+                        final msg = await onCode(v);
+                        HapticFeedback.mediumImpact();
+                        SystemSound.play(SystemSoundType.click);
+                        log.value = ['${msg ?? v}', ...log.value].take(4).toList();
+                      } finally {
+                        busy = false;
+                      }
+                    }),
+                  ),
+                  ValueListenableBuilder<List<String>>(
+                    valueListenable: log,
+                    builder: (_, l, __) => Container(
+                      width: double.infinity,
+                      color: Colors.white,
+                      padding: const EdgeInsets.all(12),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                        if (l.isEmpty) const Text('Point the camera at a barcode. Each scan adds the Qty.', style: subStyle),
+                        for (final x in l) Text(x, style: const TextStyle(fontSize: 14)),
+                        const SizedBox(height: 8),
+                        SizedBox(width: double.infinity, child: FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done'))),
+                      ]),
+                    ),
+                  ),
+                ]),
+              )));
+}
 /// Small rounded chip; [selected] = blue tint. Used for filters and toolbars on phones.
 class PillChip extends StatelessWidget {
   final String label;
@@ -523,7 +579,7 @@ class PillChip extends StatelessWidget {
           customBorder: const StadiumBorder(),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (icon != null) ...[Icon(icon, size: 16, color: selected ? Brand.blueDark : Brand.text), const SizedBox(width: 5)],
               Text(label,
@@ -558,14 +614,14 @@ class QtyStepper extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Brand.blue), borderRadius: BorderRadius.circular(20)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          InkWell(onTap: onMinus, child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.remove, size: 18, color: Brand.blueDark))),
+          InkWell(onTap: onMinus, child: const Padding(padding: EdgeInsets.all(11), child: Icon(Icons.remove, size: 20, color: Brand.blueDark))),
           InkWell(
               onTap: onTapQty,
               child: Container(
-                  constraints: const BoxConstraints(minWidth: 34),
+                  constraints: const BoxConstraints(minWidth: 38, minHeight: 42),
                   alignment: Alignment.center,
-                  child: Text(fmtQty(qty), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Brand.text)))),
-          InkWell(onTap: onPlus, child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.add, size: 18, color: Brand.blueDark))),
+                  child: Text(fmtQty(qty), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Brand.text, fontFeatures: tabular)))),
+          InkWell(onTap: onPlus, child: const Padding(padding: EdgeInsets.all(11), child: Icon(Icons.add, size: 20, color: Brand.blueDark))),
         ]),
       );
 }
@@ -574,7 +630,7 @@ class QtyStepper extends StatelessWidget {
 Widget addButton(VoidCallback onTap) => Material(
       color: Brand.blueTint,
       shape: const CircleBorder(),
-      child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: const Padding(padding: EdgeInsets.all(7), child: Icon(Icons.add, size: 20, color: Brand.blueDark))),
+      child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: const Padding(padding: EdgeInsets.all(11), child: Icon(Icons.add, size: 22, color: Brand.blueDark))),
     );
 
 /// Bottom action bar of a phone page (white, top border).

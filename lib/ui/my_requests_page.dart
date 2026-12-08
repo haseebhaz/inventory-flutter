@@ -195,7 +195,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
     }
     return Column(children: [
       ExpansionTile(title: const Text('Filters'), children: [_filters()]),
-      Expanded(child: sel == null ? _list() : Column(children: [
+      Expanded(child: sel == null ? RefreshIndicator(onRefresh: refresh, child: _list()) : Column(children: [
         Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => setState(() => sel = null), icon: const Icon(Icons.arrow_back), label: const Text('All requests'))),
         Expanded(child: _details()),
       ])),

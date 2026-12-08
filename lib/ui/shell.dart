@@ -413,7 +413,9 @@ class _ShellState extends State<Shell> {
           ),
         ],
       ),
-      body: Padding(padding: const EdgeInsets.all(8), child: body),
+      // redesigned phone pages use the full width
+      body: Padding(
+          padding: const {'Request', 'Production', 'Issue'}.contains(current.title) ? EdgeInsets.zero : const EdgeInsets.all(8), child: body),
       bottomNavigationBar: NavigationBar(
         selectedIndex: inBottom ? app.pageIndex : bottom.length - 1,
         onDestinationSelected: (i) => setState(() => app.go(i)),

@@ -332,9 +332,13 @@ class _ProductionPageState extends State<ProductionPage> {
           color: Colors.white,
           child: data.isEmpty
               ? const Center(child: Text('No accepted requests for these dates.', style: TextStyle(color: Brand.muted)))
-              : ListView(children: [
-                  for (final d in deptKeys.where(chosen.contains)) ...[
-                    InkWell(
+              : RefreshIndicator(
+                  onRefresh: load,
+                  child: CustomScrollView(physics: const AlwaysScrollableScrollPhysics(), slivers: [
+                  for (final d in deptKeys.where(chosen.contains))
+                    SliverMainAxisGroup(slivers: [
+                    // department header stays on top while its products scroll
+                    PinnedHeaderSliver(child: InkWell(
                       onTap: () => setState(() => _collapsed.contains(d) ? _collapsed.remove(d) : _collapsed.add(d)),
                       child: Container(
                         color: Brand.blueTint,
@@ -345,8 +349,9 @@ class _ProductionPageState extends State<ProductionPage> {
                           Icon(_collapsed.contains(d) ? Icons.expand_more : Icons.expand_less, color: Brand.muted),
                         ]),
                       ),
-                    ),
+                    )),
                     if (!_collapsed.contains(d))
+                      SliverList.list(children: [
                       for (final e in tree[d]!.values)
                         Container(
                           padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
@@ -356,7 +361,7 @@ class _ProductionPageState extends State<ProductionPage> {
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text.rich(TextSpan(children: [
                                 TextSpan(text: pname(e.$1.product), style: const TextStyle(fontSize: 14)),
-                                TextSpan(text: '  ${e.$1.uom}', style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                                TextSpan(text: '  ${e.$1.uom}', style: subStyle),
                               ])),
                               const SizedBox(height: 3),
                               Wrap(spacing: 4, runSpacing: 4, children: [
@@ -365,17 +370,18 @@ class _ProductionPageState extends State<ProductionPage> {
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                       decoration: BoxDecoration(color: Brand.bg, borderRadius: BorderRadius.circular(6)),
-                                      child: Text('${shopNames[sid] ?? '?'} ${fmtQty(e.$2[sid])}', style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                                      child: Text('${shopNames[sid] ?? '?'} ${fmtQty(e.$2[sid])}', style: const TextStyle(fontSize: 12.5, color: Brand.muted, fontFeatures: tabular)),
                                     ),
                               ]),
                             ])),
                             const SizedBox(width: 8),
                             Text(fmtQty(e.$2.values.fold<double>(0.0, (a, b) => a + b)),
-                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Brand.text)),
+                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Brand.text, fontFeatures: tabular)),
                           ]),
                         ),
-                  ],
-                ]),
+                      ]),
+                    ]),
+                ])),
         ),
       ),
       bottomBar([

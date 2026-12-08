@@ -913,13 +913,18 @@ class _RequestPageState extends State<RequestPage> {
               onSubmitted: (_) => _scanEntered(),
             ),
           ),
-          if (prn.isAndroid)
-            IconButton(
-                icon: const Icon(Icons.qr_code_scanner, color: Brand.blue),
-                onPressed: () async {
-                  final code = await scanWithCamera(context);
-                  if (code != null) await _scanEntered(code);
-                }),
+          if (prn.isAndroid) ...[
+            const SizedBox(width: 6),
+            FilledButton.icon(
+                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
+                onPressed: () => scanContinuous(context, (code) async {
+                      await _scanEntered(code);
+                      final l = lines.where((x) => str(x.product['barcode']) == code || str(x.product['default_code']) == code).firstOrNull;
+                      return l == null ? code : '${l.product['name']}: ${fmtQty(l.qty)}';
+                    }),
+                icon: const Icon(Icons.qr_code_scanner, size: 20),
+                label: const Text('Scan')),
+          ],
         ]),
       ),
       if (!searching)
@@ -942,7 +947,14 @@ class _RequestPageState extends State<RequestPage> {
                       padding: const EdgeInsets.all(24),
                       child: Text(chip == '★' && !searching ? 'No favourites yet. Choose All or a category, tap a product and tick Favourite.' : 'No products found.',
                           textAlign: TextAlign.center, style: const TextStyle(color: Brand.muted))))
-              : ListView.separated(
+              : RefreshIndicator(
+                  onRefresh: () async {
+                    await _liveFilter(force: true);
+                    await _loadCats();
+                    await _reloadFavs();
+                  },
+                  child: ListView.separated(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   itemCount: items.length,
                   separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (_, i) {
@@ -980,7 +992,7 @@ class _RequestPageState extends State<RequestPage> {
                                   maxLines: 1, overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 14, fontWeight: has ? FontWeight.w600 : FontWeight.normal)),
                               Text([_leafCat(p), m2oName(p['uom_id']), _variantNote(p, vcount)].where((e) => e.isNotEmpty).join(' · '),
-                                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                                  maxLines: 1, overflow: TextOverflow.ellipsis, style: subStyle),
                             ])),
                             trailing,
                           ]),
@@ -988,7 +1000,7 @@ class _RequestPageState extends State<RequestPage> {
                       ),
                     );
                   },
-                ),
+                )),
         ),
       ),
       bottomBar([
@@ -996,9 +1008,9 @@ class _RequestPageState extends State<RequestPage> {
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('$n item${n == 1 ? '' : 's'} · qty ${fmtQty(tot)}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
           Text(readonly ? 'Accepted by the store - read only' : (editingId != null ? 'Saved request - changes not sent yet' : 'Not saved yet'),
-              style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+              style: subStyle),
         ])),
-        FilledButton.icon(style: ctaStyle(), onPressed: _openReview, icon: const Icon(Icons.arrow_forward), label: const Text('Review')),
+        FilledButton.icon(onPressed: _openReview, icon: const Icon(Icons.arrow_forward), label: const Text('Review')),
       ]),
     ]);
   }
@@ -1041,7 +1053,7 @@ class _RequestPageState extends State<RequestPage> {
                         Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(str(l.product['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
-                          Text([if (v.isNotEmpty) v, m2oName(l.product['uom_id'])].join(' · '), style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                          Text([if (v.isNotEmpty) v, m2oName(l.product['uom_id'])].join(' · '), style: subStyle),
                         ])),
                         if (readonly)
                           Padding(padding: const EdgeInsets.only(right: 12), child: Text(fmtQty(l.qty), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)))

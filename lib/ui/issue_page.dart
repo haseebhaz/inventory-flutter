@@ -518,6 +518,78 @@ class _IssuePageState extends State<IssuePage> {
         },
       );
 
+  /// Phone request list: one card per request (shop, status, number, date, lines).
+  Widget _phoneCards() => ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        itemCount: reqs.length + 1,
+        itemBuilder: (c, i) {
+          if (i == reqs.length) {
+            if (reqs.isEmpty && _oldCount == 0) {
+              return const Padding(
+                  padding: EdgeInsets.all(30),
+                  child: Text('No open requests. Pull down to refresh, or open Filters and tap Load requests.', textAlign: TextAlign.center, style: subStyle));
+            }
+            if (_oldCount == 0 && !showOld) return const SizedBox(height: 8);
+            return TextButton(
+                onPressed: () => setState(() {
+                      showOld = !showOld;
+                      reqs = _shown(_all);
+                      sel = null;
+                    }),
+                child: Text(showOld ? 'Hide accepted requests older than $oldDays days' : '+$_oldCount older accepted hidden - Show'));
+          }
+          final p = reqs[i];
+          final isNew = p.state == 'draft';
+          final (label, bg, fg) = p.entering
+              ? ('Being entered', const Color(0xFFEEEEEE), Brand.muted)
+              : p.late
+                  ? ('LATE', const Color(0xFFFAEEDA), const Color(0xFF854F0B))
+                  : isNew
+                      ? ('NEW', Brand.blueTint, Brand.blueDark)
+                      : ('Accepted', const Color(0xFFEAF3DE), const Color(0xFF3B6D11));
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Material(
+              color: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Brand.border)),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => open(i),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Text(p.outlet, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15))),
+                      Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+                          child: Text(label, style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w600))),
+                    ]),
+                    const SizedBox(height: 2),
+                    Text('${p.name}${p.tripNo > 1 ? '  ·  balance trip ${p.tripNo}' : ''}', style: subStyle),
+                    const SizedBox(height: 4),
+                    Row(children: [
+                      const Icon(Icons.calendar_today, size: 14, color: Brand.muted),
+                      const SizedBox(width: 4),
+                      Text(fmtDt(p.scheduledDate, time: false), style: subStyle),
+                      const SizedBox(width: 14),
+                      const Icon(Icons.list, size: 16, color: Brand.muted),
+                      const SizedBox(width: 4),
+                      Text('${p.lineCount} lines', style: subStyle),
+                      if (p.requestedBy.isNotEmpty) ...[
+                        const SizedBox(width: 14),
+                        Expanded(child: Text(p.requestedBy, maxLines: 1, overflow: TextOverflow.ellipsis, style: subStyle)),
+                      ],
+                    ]),
+                  ]),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
   /// Department drop-down: "Cakes (3/12)" = 3 of 12 lines issued.
   Widget _deptFilter() {
     final depts = (rows.map((r) => r.dept).toSet().toList()..sort());
@@ -628,13 +700,7 @@ class _IssuePageState extends State<IssuePage> {
                   }
                 }),
             child: Text('Issued = To deliver (${dept.isEmpty ? 'all' : dept})')),
-        OutlinedButton(
-            onPressed: () => setState(() {
-                  for (final r in rows) {
-                    r.iss = 0;
-                  }
-                }),
-            child: const Text('Clear issued')),
+        OutlinedButton(onPressed: _clearIssued, child: const Text('Clear issued')),
         OutlinedButton.icon(onPressed: () => printSheet(view: true), icon: const Icon(Icons.visibility, size: 18), label: const Text('View')),
         OutlinedButton(onPressed: printSheet, child: const Text('Print issue sheet')),
         if (cur?.isNew == true)
@@ -647,6 +713,40 @@ class _IssuePageState extends State<IssuePage> {
       ]),
     ]);
   }
+
+  /// Clear issued quantities; Undo for a few seconds.
+  void _clearIssued() {
+    final before = [for (final r in rows) r.iss];
+    final same = rows;
+    setState(() {
+      for (final r in rows) {
+        r.iss = 0;
+      }
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: const Text('Issued quantities cleared'),
+          duration: const Duration(seconds: 6),
+          action: SnackBarAction(
+              label: 'UNDO',
+              onPressed: () {
+                if (!mounted || !identical(rows, same)) return;
+                setState(() {
+                  for (var i = 0; i < rows.length && i < before.length; i++) {
+                    rows[i].iss = before[i];
+                  }
+                });
+              })));
+  }
+
+  /// Camera stays open; each barcode adds the Qty.
+  Future<void> _scanMany() => scanContinuous(context, (code) async {
+        scan.text = code;
+        await scanEntered();
+        final r = rows.where((x) => x.barcode == code || x.code == code).firstOrNull;
+        return r == null ? code : '${r.name}: issued ${fmtQty(r.iss)} of ${fmtQty(r.req)}';
+      });
 
   // ------------------------------------------------------------ phone layout
   void _fillAll() => setState(() {
@@ -717,16 +817,15 @@ class _IssuePageState extends State<IssuePage> {
               onSubmitted: (_) => scanEntered(),
             ),
           ),
-          if (plat.isAndroid)
-            IconButton(
-                icon: const Icon(Icons.qr_code_scanner, color: Brand.blue),
-                onPressed: () async {
-                  final code = await scanWithCamera(context);
-                  if (code != null) {
-                    scan.text = code;
-                    await scanEntered();
-                  }
-                }),
+          if (plat.isAndroid) ...[
+            const SizedBox(width: 6),
+            FilledButton.icon(
+                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
+                onPressed: _scanMany,
+                icon: const Icon(Icons.qr_code_scanner, size: 20),
+                label: const Text('Scan')),
+          ],
+          const SizedBox(width: 6),
           SizedBox(
               width: 54,
               child: TextField(
@@ -785,21 +884,31 @@ class _IssuePageState extends State<IssuePage> {
                 child: InkWell(
                   onTap: () => tapRow(i),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                     child: Row(children: [
                       Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text(r.name + (r.extra ? '  (extra)' : ''), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
                         Text([if (v.isNotEmpty) v, r.dept, r.uom].where((e) => e.isNotEmpty).join(' · '),
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: Brand.muted)),
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: subStyle),
                       ])),
-                      SizedBox(width: 56, child: Text(fmtQty(r.req), textAlign: TextAlign.right, style: const TextStyle(fontSize: 14))),
+                      SizedBox(width: 50, child: Text(fmtQty(r.req), textAlign: TextAlign.right, style: const TextStyle(fontSize: 14, fontFeatures: tabular))),
                       const SizedBox(width: 10),
                       Container(
-                        width: 62,
-                        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 6),
-                        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(6)),
-                        child: Text(fmtQty(r.iss), textAlign: TextAlign.right, style: TextStyle(fontSize: 14, fontWeight: r.iss > 0 ? FontWeight.bold : FontWeight.normal)),
+                        width: 76,
+                        height: 42,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        alignment: Alignment.centerRight,
+                        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: Brand.border), borderRadius: BorderRadius.circular(8)),
+                        child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                          // status as icon too, not only colour: ✓ full, ! short, ↑ more
+                          if (r.iss > 0)
+                            Icon(r.iss >= r.req && r.iss == r.req ? Icons.check : (r.iss < r.req ? Icons.priority_high : Icons.arrow_upward),
+                                size: 16,
+                                color: r.iss == r.req ? const Color(0xFF2E7D32) : (r.iss < r.req ? const Color(0xFF9A6700) : const Color(0xFFB4441C))),
+                          const SizedBox(width: 2),
+                          Text(fmtQty(r.iss), style: TextStyle(fontSize: 14, fontFeatures: tabular, fontWeight: r.iss > 0 ? FontWeight.bold : FontWeight.normal)),
+                        ]),
                       ),
                     ]),
                   ),
@@ -823,11 +932,7 @@ class _IssuePageState extends State<IssuePage> {
               case 'fill':
                 _fillAll();
               case 'clear':
-                setState(() {
-                  for (final r in rows) {
-                    r.iss = 0;
-                  }
-                });
+                _clearIssued();
               case 'view':
                 printSheet(view: true);
               case 'print':
@@ -874,9 +979,11 @@ class _IssuePageState extends State<IssuePage> {
     }
     if (cur == null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ExpansionTile(title: const Text('Filters'), initiallyExpanded: false, children: [_filters()]),
-        Expanded(child: _list()),
-        FilledButton.icon(onPressed: () => findProduct(), icon: const Icon(Icons.add), label: const Text('Issue without request')),
+        Container(color: Colors.white, child: ExpansionTile(title: const Text('Filters'), initiallyExpanded: false, children: [Padding(padding: const EdgeInsets.all(8), child: _filters())])),
+        Expanded(child: RefreshIndicator(onRefresh: () => load(ask: false), child: _phoneCards())),
+        bottomBar([
+          Expanded(child: OutlinedButton.icon(onPressed: () => findProduct(), icon: const Icon(Icons.add), label: const Text('Issue without request'))),
+        ]),
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
