@@ -37,6 +37,8 @@ class _ReportsPageState extends State<ReportsPage> {
   int? vRun;
   bool onlyShort = true;
   final driver = TextEditingController(), vehicle = TextEditingController();
+  /// optional: only these order (request) numbers, comma separated; empty = all
+  final orderNo = TextEditingController();
   List<rp.Src> data = [];
   List<Chain> chains = [];
   rp.Report? shown;
@@ -67,6 +69,65 @@ class _ReportsPageState extends State<ReportsPage> {
             .map(rp.Src.c)
             .toList();
     }
+    // optional order-number filter
+    final t = rp.orderTokens(orderNo.text);
+    if (t.isNotEmpty) {
+      data = data.where((p) => rp.orderMatches(t, [p.name, p.rootName])).toList();
+      chains = chains.where((c) => rp.orderMatches(t, [c.name])).toList();
+    }
+  }
+
+  /// Pick order numbers from the requests found for the chosen dates and shops.
+  Future<void> _chooseOrders() async {
+    final keep = orderNo.text;
+    orderNo.clear();
+    final ok = await run(context, () async {
+      await _load();
+      return true;
+    }, title: 'Orders');
+    orderNo.text = keep;
+    if (ok == null || !mounted) return;
+    final names = <String, String>{}; // order -> shop
+    for (final p in data) {
+      names[p.rootName.isNotEmpty ? p.rootName : p.name] = p.outlet;
+    }
+    for (final c in chains) {
+      names[c.name] = c.outlet;
+    }
+    final list = names.keys.toList()..sort();
+    if (list.isEmpty) {
+      toast(context, 'No orders for these dates and shops.');
+      return;
+    }
+    final chosen = {...rp.orderTokens(orderNo.text)};
+    final picked = await showDialog<Set<String>>(
+        context: context,
+        builder: (c) => StatefulBuilder(
+            builder: (c, set) => AlertDialog(
+                  title: const Text('Choose orders'),
+                  content: SizedBox(
+                    width: 420,
+                    height: 420,
+                    child: ListView(children: [
+                      for (final n in list)
+                        CheckboxListTile(
+                            dense: true,
+                            value: chosen.contains(n.toLowerCase()),
+                            title: Text(n),
+                            subtitle: Text(names[n] ?? ''),
+                            onChanged: (v) => set(() => v == true ? chosen.add(n.toLowerCase()) : chosen.remove(n.toLowerCase()))),
+                    ]),
+                  ),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(c, <String>{}), child: const Text('All orders')),
+                    FilledButton(onPressed: () => Navigator.pop(c, chosen), child: const Text('OK')),
+                  ],
+                )));
+    if (picked == null) return;
+    setState(() {
+      orderNo.text = [for (final n in list) if (picked.contains(n.toLowerCase())) n].join(', ');
+      shown = null;
+    });
   }
 
   rp.Report _build(String fmt) {
@@ -136,6 +197,27 @@ class _ReportsPageState extends State<ReportsPage> {
           SizedBox(width: 160, child: TextField(controller: driver, decoration: const InputDecoration(labelText: 'Driver'))),
           SizedBox(width: 160, child: TextField(controller: vehicle, decoration: const InputDecoration(labelText: 'Vehicle'))),
         ],
+        SizedBox(
+          width: 260,
+          child: TextField(
+            controller: orderNo,
+            decoration: InputDecoration(
+                labelText: 'Order no. (optional)',
+                hintText: 'all orders',
+                suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (orderNo.text.isNotEmpty)
+                    IconButton(
+                        tooltip: 'All orders',
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () => setState(() {
+                              orderNo.clear();
+                              shown = null;
+                            })),
+                  IconButton(tooltip: 'Choose from list', icon: const Icon(Icons.list_alt), onPressed: _chooseOrders),
+                ])),
+            onChanged: (_) => setState(() => shown = null),
+          ),
+        ),
         if (kind == 'shortage')
           FilterChip(label: const Text('Only lines with shortage / pending'), selected: onlyShort, onSelected: (v) => setState(() => onlyShort = v)),
         FilledButton(onPressed: show, child: const Text('Show')),
@@ -143,7 +225,8 @@ class _ReportsPageState extends State<ReportsPage> {
       ]),
       const SizedBox(height: 6),
       if (app.isStore) ShopChips(s.outlets(), shops, (v) => setState(() => shops = v)),
-      Text(hint, style: const TextStyle(color: Brand.muted)),
+      Text('$hint Products are grouped by category.${orderNo.text.trim().isNotEmpty ? ' Only order(s): ${orderNo.text.trim()} (within these dates).' : ''}',
+          style: const TextStyle(color: Brand.muted)),
       const SizedBox(height: 6),
     ],
         shown == null
