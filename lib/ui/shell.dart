@@ -16,6 +16,7 @@ import 'my_requests_page.dart';
 import 'notifier.dart';
 import 'production_page.dart';
 import 'receive_page.dart';
+import 'expired_page.dart';
 import 'reports_page.dart';
 import 'request_page.dart';
 import 'settings_page.dart';
@@ -213,6 +214,7 @@ class _ShellState extends State<Shell> {
       if (store) PageDef('Issue', Icons.local_shipping_outlined, () => IssuePage(app, key: k('iss'))),
       PageDef('Receiving', Icons.move_to_inbox_outlined, () => ReceivePage(app, key: k('rcv'))),
       PageDef('Reports', Icons.bar_chart, () => ReportsPage(app, key: k('rep'))),
+      PageDef('Expired', Icons.event_busy_outlined, () => ExpiredPage(app, key: k('exp'))),
     ];
   }
 

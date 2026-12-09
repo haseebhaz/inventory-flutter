@@ -456,3 +456,58 @@ Report printerTest(String company, int chars) => Report('PRINTER TEST', [('Width
           const [RRow(['Croissant Butter', '20']), RRow(['كبة لحم Kibbeh', '5']), RRow(['BlueBerry Filling kg', '2.5'])],
           total: const ['TOTAL', '27.5'], cutAfter: true, signatures: const ['Driver'])
     ], company: company.isEmpty ? 'Company' : company);
+
+
+// ------------------------------------------------------------------ expired (scrap) reports
+const expiredTypes = {
+  'exp_detail': 'Detail list - every expired line',
+  'exp_total': 'Product total - by category',
+  'exp_location': 'Location wise - one section per outlet / van',
+};
+
+String _money(double v) => NumberFormat('#,##0.00').format(v);
+
+Report expiredReport(String kind, List<ScrapLine> ls, String per, String company, {bool cost = false, String locations = ''}) {
+  final meta = [('Date', per), if (locations.isNotEmpty) ('Locations', locations), ('Lines', '${ls.length}')];
+  final tq = _sum(ls.map((l) => l.qty)), tv = _sum(ls.map((l) => l.value));
+  if (kind == 'exp_detail') {
+    final s = [...ls]..sort((a, b) => a.date != b.date ? a.date.compareTo(b.date) : a.location.compareTo(b.location));
+    final cols = [const Col('Date', width: 5), const Col('Location', width: 8), const Col('Product'), const Col('UoM', width: 4, a4Only: true),
+      const Col('Qty', right: true, width: 6), if (cost) const Col('Value', right: true, width: 8, a4Only: true), const Col('Ref', width: 12, a4Only: true)];
+    final rows = [
+      for (final l in s)
+        RRow([DateFormat('dd-MM').format(l.date), l.location, pname(l.product), l.uom, _q(l.qty), if (cost) _money(l.value), l.ref])
+    ];
+    return Report('EXPIRED / SCRAP - DETAIL', meta, [
+      Section('', cols, rows, total: ['', '', 'TOTAL', '', _q(tq), if (cost) _money(tv), ''])
+    ], company: company);
+  }
+  List<RRow> totalsRows(List<ScrapLine> part, List<String> Function(String name, String uom, double q, double v) cells) {
+    final m = <int, (ScrapLine, double, double)>{};
+    for (final l in part) {
+      final o = m[l.productId];
+      m[l.productId] = (l, (o?.$2 ?? 0) + l.qty, (o?.$3 ?? 0) + l.value);
+    }
+    final items = m.values.toList()
+      ..sort((a, b) => a.$1.category != b.$1.category ? a.$1.category.compareTo(b.$1.category) : pname(a.$1.product).compareTo(pname(b.$1.product)));
+    return _byCat(items, (e) => e.$1.category, (e) => RRow(cells(pname(e.$1.product), e.$1.uom, e.$2, e.$3)));
+  }
+
+  final cols = [const Col('Product'), const Col('UoM', width: 5), const Col('Qty', right: true, width: 8), if (cost) const Col('Value', right: true, width: 10)];
+  List<String> cells(String n, String u, double q, double v) => [n, u, _q(q), if (cost) _money(v)];
+  if (kind == 'exp_total') {
+    return Report('EXPIRED / SCRAP - PRODUCT TOTAL', meta,
+        [Section('All locations', cols, totalsRows(ls, cells), total: ['TOTAL', '', _q(tq), if (cost) _money(tv)])], company: company);
+  }
+  final byLoc = <String, List<ScrapLine>>{};
+  for (final l in ls) {
+    byLoc.putIfAbsent(l.location, () => []).add(l);
+  }
+  final keys = byLoc.keys.toList()..sort();
+  return Report('EXPIRED / SCRAP - LOCATION WISE', meta, [
+    for (var i = 0; i < keys.length; i++)
+      Section('LOCATION: ${keys[i]}', cols, totalsRows(byLoc[keys[i]]!, cells),
+          total: ['TOTAL', '', _q(_sum(byLoc[keys[i]]!.map((l) => l.qty))), if (cost) _money(_sum(byLoc[keys[i]]!.map((l) => l.value)))],
+          pageBreak: i > 0, cutAfter: true)
+  ], company: company);
+}

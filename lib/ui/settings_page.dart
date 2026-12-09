@@ -18,7 +18,12 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late final Map<String, dynamic> c = Map<String, dynamic>.from(widget.app.cfg.data);
   late final Map<String, dynamic> pc = Map<String, dynamic>.from(widget.app.cfg.print);
-  List<Map<String, dynamic>> locs = [], ptypes = [];
+  List<Map<String, dynamic>> locs = [], ptypes = [], scrapLocs = [];
+  /// Expired report: scrap location(s) and extra source locations (vans, central store...)
+  late final Set<int> scrapIds = {for (final e in (c['scrap_location_ids'] as List?) ?? []) (e as num).toInt()};
+  late final Map<int, String> scrapSrc = {
+    for (final e in (c['scrap_sources'] as List?) ?? []) (e as Map)['location_id'] as int: str(e['name'])
+  };
   List<String> printers = [];
   List<(String, String)> bt = [];
   late final Map<int, String> chosen = {for (final o in widget.app.cfg.outlets) o['location_id'] as int: str(o['name'])};
@@ -48,6 +53,9 @@ class _SettingsPageState extends State<SettingsPage> {
     await run(context, () async {
       locs = await s.listLocations();
       ptypes = await s.listPickingTypes();
+      try {
+        scrapLocs = await s.listScrapLocations();
+      } catch (_) {}
       printers = await prn.windowsPrinters();
       if (prn.isAndroid) bt = await prn.bluetoothPrinters();
     });
@@ -82,6 +90,8 @@ class _SettingsPageState extends State<SettingsPage> {
       for (final e in chosen.entries) {'location_id': e.key, 'name': e.value, if (otype[e.key] != null) 'picking_type_id': otype[e.key]}
     ];
     c['print'] = pc;
+    c['scrap_location_ids'] = scrapIds.toList();
+    c['scrap_sources'] = [for (final e in scrapSrc.entries) if (!chosen.containsKey(e.key)) {'location_id': e.key, 'name': e.value}];
     final missing = <String>[];
     if (direct) {
       for (final e in chosen.entries) {
@@ -253,6 +263,40 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                         ]),
                       ),
+                  const SizedBox(height: 16),
+                  const Text('Expired report (scrap)', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const Text('Expired products are moved to the scrap location by the other app; the Expired page reports those moves.',
+                      style: TextStyle(color: Brand.muted, fontSize: 12)),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text('Scrap location(s): ${scrapIds.isEmpty ? 'not set' : scrapLocs.where((l) => scrapIds.contains(l['id'])).map((l) => str(l['complete_name'])).join(', ')}',
+                        style: TextStyle(color: scrapIds.isEmpty ? Brand.red : null)),
+                    children: [
+                      if (scrapLocs.isEmpty)
+                        const Text('No "Inventory loss" locations found in Odoo (e.g. Virtual Locations/Scrap).', style: TextStyle(color: Brand.red)),
+                      for (final l in scrapLocs)
+                        CheckboxListTile(
+                            dense: true,
+                            value: scrapIds.contains(l['id']),
+                            title: Text(str(l['complete_name'])),
+                            onChanged: (v) => setState(() => v == true ? scrapIds.add(l['id'] as int) : scrapIds.remove(l['id'] as int))),
+                    ],
+                  ),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text('Also include (vans, central store, production): '
+                        '${scrapSrc.isEmpty ? 'none' : scrapSrc.values.join(', ')}  - the outlets above are always included'),
+                    children: [
+                      for (final l in locs)
+                        if (!chosen.containsKey(l['id']))
+                          CheckboxListTile(
+                              dense: true,
+                              value: scrapSrc.containsKey(l['id']),
+                              title: Text(_friendly(l)),
+                              subtitle: Text(str(l['complete_name'])),
+                              onChanged: (v) => setState(() => v == true ? scrapSrc[l['id'] as int] = _friendly(l) : scrapSrc.remove(l['id']))),
+                    ],
+                  ),
                   const SizedBox(height: 12),
                   if (c['mode'] == 'outlet') ...[
                     _dd<int>("This shop (outlet mode)", c['outlet_location_id'] as int?,

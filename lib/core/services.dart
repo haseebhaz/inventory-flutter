@@ -55,8 +55,24 @@ const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_don
 
 /// Settings every device must share (kept once in Odoo); the rest stays per device.
 const sharedKeys = ['flow', 'picking_type_id', 'store_location_id', 'transit_location_id', 'outlets', 'department_level',
-  'product_filter_label', 'product_filter_field', 'company_name', 'cutoff_time', 'vehicle_runs'];
+  'product_filter_label', 'product_filter_field', 'company_name', 'cutoff_time', 'vehicle_runs',
+  'scrap_location_ids', 'scrap_sources'];
 const sharedFileName = 'carawan_inventory_settings.json';
+
+/// One expired / scrapped quantity (a done move into the scrap location).
+class ScrapLine {
+  final DateTime date;
+  final String ref;
+  final int locationId;
+  final String location;
+  final Rec product;
+  final double qty;
+  final String uom, category;
+  final double unitCost;
+  ScrapLine(this.date, this.ref, this.locationId, this.location, this.product, this.qty, this.uom, this.category, this.unitCost);
+  int get productId => product['id'] as int;
+  double get value => qty * unitCost;
+}
 
 class AppError implements Exception {
   final String message;
@@ -478,6 +494,61 @@ class Service {
   Future<List<Rec>> listLocations() => c.searchRead(
       'stock.location', [['usage', 'in', ['internal', 'transit']]], ['id', 'complete_name', 'usage', 'warehouse_id'],
       order: 'complete_name');
+
+  /// Scrap / loss locations (Location type "Inventory loss") for the Expired report.
+  Future<List<Rec>> listScrapLocations() =>
+      c.searchRead('stock.location', [['usage', '=', 'inventory']], ['id', 'complete_name'], order: 'complete_name');
+
+  /// Locations whose scrap the Expired report covers: the outlets + extra ones from Settings (vans, store...).
+  List<(int, String)> scrapSources() {
+    final out = <int, String>{for (final o in outlets()) o['location_id'] as int: str(o['name'])};
+    for (final e in (cfg['scrap_sources'] as List?) ?? []) {
+      final m = Map<String, dynamic>.from(e as Map);
+      out.putIfAbsent(m['location_id'] as int, () => str(m['name']));
+    }
+    return [for (final e in out.entries) (e.key, e.value)]..sort((a, b) => a.$2.compareTo(b.$2));
+  }
+
+  List<int> get scrapLocationIds => [for (final e in (cfg['scrap_location_ids'] as List?) ?? []) (e as num).toInt()];
+
+  /// Expired / scrapped stock: done transfers from [sources] into the scrap location(s), by move date.
+  Future<List<ScrapLine>> scrapData(DateTime from, DateTime to, List<int> sources) async {
+    final scrap = scrapLocationIds;
+    if (scrap.isEmpty) throw AppError('Choose the scrap location in Settings > Expired report first (admin).');
+    if (sources.isEmpty) return [];
+    final moves = await c.searchRead('stock.move', [
+      ['state', '=', 'done'],
+      ['location_dest_id', 'in', scrap],
+      ['location_id', 'in', sources],
+      ['date', '>=', dayStartUtc(from)],
+      ['date', '<', dayStartUtc(to.add(const Duration(days: 1)))],
+    ], ['id', 'date', 'reference', 'origin', 'location_id', 'product_id', 'quantity', 'product_uom'], order: 'date');
+    if (moves.isEmpty) return [];
+    final pids = moves.map((m) => m2oId(m['product_id'])).whereType<int>().toSet().toList();
+    List<Rec> prods;
+    try {
+      prods = await c.read('product.product', pids, [...productFields, 'standard_price']);
+    } catch (_) {
+      prods = await c.read('product.product', pids, productFields); // no right to read cost
+    }
+    final pm = {for (final p in prods) p['id'] as int: p};
+    final names = {for (final s in scrapSources()) s.$1: s.$2};
+    return [
+      for (final m in moves)
+        if (pm[m2oId(m['product_id'])] != null)
+          ScrapLine(
+            utcToLocal(m['date']) ?? DateTime.now(),
+            str(m['reference']).isNotEmpty ? str(m['reference']) : str(m['origin']),
+            m2oId(m['location_id'])!,
+            names[m2oId(m['location_id'])] ?? m2oName(m['location_id']),
+            pm[m2oId(m['product_id'])]!,
+            numOf(m['quantity']),
+            m2oName(m['product_uom']),
+            departmentOf(pm[m2oId(m['product_id'])]!['categ_id']),
+            numOf(pm[m2oId(m['product_id'])]!['standard_price']),
+          )
+    ];
+  }
 
   Future<List<Rec>> listPickingTypes() => c.searchRead('stock.picking.type', [],
       ['id', 'display_name', 'code', 'warehouse_id', 'default_location_src_id', 'default_location_dest_id']);
