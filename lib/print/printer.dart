@@ -120,24 +120,46 @@ String? _btConnectedTo; // which printer the open Bluetooth connection belongs t
 
 Future<void> sendBluetooth(String address, Uint8List data) async {
   await _btPermissions();
-  var connected = await PrintBluetoothThermal.connectionStatus;
-  if (connected && _btConnectedTo != address) {
-    // another printer was chosen in Settings: drop the old connection
-    try {
-      await PrintBluetoothThermal.disconnect;
-    } catch (_) {}
-    connected = false;
+  Future<bool> connect({bool fresh = false}) async {
+    var connected = await PrintBluetoothThermal.connectionStatus;
+    if (connected && (fresh || _btConnectedTo != address)) {
+      // other printer chosen, or the old link is stale (printer was off / asleep / used by another device)
+      try {
+        await PrintBluetoothThermal.disconnect;
+      } catch (_) {}
+      await Future.delayed(const Duration(milliseconds: 600));
+      connected = false;
+    }
+    if (!connected) {
+      connected = await PrintBluetoothThermal.connect(macPrinterAddress: address);
+      if (connected) _btConnectedTo = address;
+    }
+    return connected;
   }
-  if (!connected) {
-    connected = await PrintBluetoothThermal.connect(macPrinterAddress: address);
-    if (connected) _btConnectedTo = address;
-  }
-  if (!connected) throw PrintError('Cannot connect to the Bluetooth printer. Is it on and paired?');
-  // small chunks: cheap Bluetooth printers have tiny buffers
-  const chunk = 512;
-  for (var i = 0; i < data.length; i += chunk) {
-    final ok = await PrintBluetoothThermal.writeBytes(data.sublist(i, i + chunk > data.length ? data.length : i + chunk));
-    if (!ok) throw PrintError('The Bluetooth printer stopped receiving data.');
-    await Future.delayed(const Duration(milliseconds: 20));
+
+  if (!await connect()) throw PrintError('Cannot connect to the Bluetooth printer. Is it on and paired?');
+  // small chunks, slower for long jobs: cheap Bluetooth printers have tiny buffers
+  final long = data.length > 4000;
+  final chunk = long ? 256 : 512;
+  final pause = Duration(milliseconds: long ? 45 : 20);
+  var i = 0, retries = 0;
+  while (i < data.length) {
+    final end = i + chunk > data.length ? data.length : i + chunk;
+    final ok = await PrintBluetoothThermal.writeBytes(data.sublist(i, end));
+    if (!ok) {
+      // stale link: reconnect and continue from this piece (twice at most)
+      if (retries >= 2) {
+        _btConnectedTo = null;
+        throw PrintError('The printer is not responding. Check that it is on, has paper and the cover is closed, then print again.');
+      }
+      retries++;
+      if (!await connect(fresh: true)) {
+        _btConnectedTo = null;
+        throw PrintError('Cannot reconnect to the Bluetooth printer. Switch it off and on, then print again.');
+      }
+      continue;
+    }
+    i = end;
+    await Future.delayed(pause);
   }
 }
