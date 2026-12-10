@@ -54,12 +54,14 @@ class Src {
   final List<Line> lines;
   /// supplying outlet (outlet to outlet), '' = main store
   final String from;
+  /// the shop's special message on the request
+  final String note;
   Src(this.outletId, this.outlet, this.name, this.state, this.scheduledDate, this.lines,
-      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run, this.requestedBy = '', this.from = ''});
+      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run, this.requestedBy = '', this.from = '', this.note = ''});
   factory Src.p(Picking p, {String from = ''}) => Src(p.outletId, p.outlet, p.name, stateLabel[p.state] ?? p.state, p.scheduledDate, p.lines,
-      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run, requestedBy: p.requestedBy, from: from);
+      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run, requestedBy: p.requestedBy, from: from, note: p.note);
   factory Src.c(Chain c, {String from = ''}) =>
-      Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '', requestedBy: c.requestedBy, from: from);
+      Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '', requestedBy: c.requestedBy, from: from, note: c.note);
 }
 
 const reportTypes = {
@@ -248,7 +250,8 @@ Report pickingList(List<Src> ps, String fmt, String per, String company, [Set<St
       }
     }
     sections.add(Section('SHOP: ${reqs.first.outlet}', cols, rows,
-        meta: [('Requests', reqs.map((p) => p.name).join(', ')), ('Required', requiredPeriod(reqs)), ('Items', '${agg.length}')],
+        meta: [('Requests', reqs.map((p) => p.name).join(', ')), ('Required', requiredPeriod(reqs)), ('Items', '${agg.length}'),
+          if (reqs.any((p) => p.note.isNotEmpty)) ('NOTE', reqs.map((p) => p.note).where((n) => n.isNotEmpty).toSet().join(' / '))],
         pageBreak: sections.isNotEmpty, cutAfter: true, signatures: ['Picked by', 'Checked by']));
   }
   return Report('PICKING LIST', [('Required date', per)], sections, company: company);
@@ -314,7 +317,10 @@ Report shopWise(List<Src> ps, String per, String company, {required bool issue})
     final refs = picks.map((p) => '${p.name} (${p.state}${p.from.isNotEmpty ? ', from ${p.from}' : ''})').join(', ');
     final by = picks.map((p) => p.requestedBy).where((n) => n.isNotEmpty).toSet().join(', ');
     sections.add(Section('SHOP: ${picks.first.outlet}', cols, rows,
-        total: total, meta: [('Ref', refs), if (by.isNotEmpty) ('Requested by', by)], pageBreak: sections.isNotEmpty, cutAfter: true));
+        total: total,
+        meta: [('Ref', refs), if (by.isNotEmpty) ('Requested by', by),
+          if (picks.any((p) => p.note.isNotEmpty)) ('NOTE', picks.map((p) => p.note).where((n) => n.isNotEmpty).toSet().join(' / '))],
+        pageBreak: sections.isNotEmpty, cutAfter: true));
   }
   return Report(issue ? 'ISSUE REPORT - SHOP WISE' : 'REQUEST REPORT - SHOP WISE', [('Date', per)], sections, company: company);
 }
@@ -420,7 +426,7 @@ class IssueRow {
 }
 
 Report issueSheet(String outlet, String request, int tripNo, String scheduled, bool late, List<IssueRow> rows,
-    String company, {int? run, String requestedBy = ''}) {
+    String company, {int? run, String requestedBy = '', String note = ''}) {
   const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5),
     Col('Req', right: true, width: 6), Col('Issued', right: true, width: 7)];
   final lines = [for (final r in rows) RRow([r.code, pname(r.product) + (r.extra ? ' (extra)' : ''), r.uom, _q(r.req), r.iss > 0 ? _q(r.iss) : '-'])];
@@ -428,6 +434,7 @@ Report issueSheet(String outlet, String request, int tripNo, String scheduled, b
   final meta = [('Request', request), ('Trip', '$tripNo'), ('Required', fmtDt(scheduled, time: false) + (late ? '  LATE' : ''))];
   if (run != null) meta.add(('Vehicle run', '$run'));
   if (requestedBy.isNotEmpty) meta.add(('Requested by', requestedBy));
+  if (note.isNotEmpty) meta.add(('NOTE', note));
   return Report('ISSUE SHEET', meta,
       [Section('SHOP: $outlet', cols, lines, total: total, cutAfter: true, signatures: ['Store keeper'])], company: company);
 }

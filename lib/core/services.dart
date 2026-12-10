@@ -350,7 +350,8 @@ class Service {
         }
       }
     }
-    String req(Chain ch) => '${ch.root.name}  ·  ${ch.lines.length} lines  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}';
+    String req(Chain ch) => '${ch.root.name}  ·  ${ch.lines.length} lines  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}'
+        '${ch.note.isNotEmpty ? '\nNote: ${ch.note}' : ''}';
     for (final ch in chs) {
       final sup = supplierOf(ch.root);
       if (store && sup != null) continue; // outlet to outlet: not the main store's business

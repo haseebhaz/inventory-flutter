@@ -639,3 +639,23 @@ Widget bottomBar(List<Widget> children) => Container(
       decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Brand.border))),
       child: Row(children: children),
     );
+
+
+/// The shop's special message on a request, shown in yellow wherever the request is handled.
+Widget noteBanner(String note, {String who = 'Note from the shop'}) => note.trim().isEmpty
+    ? const SizedBox.shrink()
+    : Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        decoration: BoxDecoration(color: const Color(0xFFFFF4D6), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFF0C24B))),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.sticky_note_2_outlined, size: 18, color: Color(0xFF8A5A00)),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Text.rich(TextSpan(children: [
+            TextSpan(text: '$who: ', style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF6B4500))),
+            TextSpan(text: note.trim(), style: const TextStyle(color: Color(0xFF4A3000))),
+          ]))),
+        ]),
+      );

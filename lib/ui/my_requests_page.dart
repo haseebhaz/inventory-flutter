@@ -156,6 +156,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
     final trips = [for (var i = 0; i < c.deliveries.length; i++) 'trip ${i + 1}: ${fmtDt(c.deliveries[i].dateDone)}'].join('; ');
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text('${c.name}  -  ${c.outlet}  -  ${c.state}${trips.isNotEmpty ? '   ($trips)' : ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
+      noteBanner(c.note, who: 'Note'),
       const SizedBox(height: 6),
       Expanded(
         child: SimpleTable(const [

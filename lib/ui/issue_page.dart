@@ -383,7 +383,7 @@ class _IssuePageState extends State<IssuePage> {
     if (c == null) return;
     final company = str(app.cfg['company_name']);
     rp.Report b(String fmt) => rp.issueSheet(c.outlet, c.p?.rootName ?? 'no request', c.p?.tripNo ?? 1,
-        c.p?.scheduledDate ?? nowUtc(), c.p?.late ?? false, rows, company, run: vRun, requestedBy: c.p?.requestedBy ?? '');
+        c.p?.scheduledDate ?? nowUtc(), c.p?.late ?? false, rows, company, run: vRun, requestedBy: c.p?.requestedBy ?? '', note: c.p?.note ?? '');
     view ? viewReport(context, b) : printDialog(context, b, app.cfg.print);
   }
 
@@ -585,6 +585,11 @@ class _IssuePageState extends State<IssuePage> {
                     ]),
                     const SizedBox(height: 2),
                     Text('${p.name}${p.tripNo > 1 ? '  ·  balance trip ${p.tripNo}' : ''}', style: subStyle),
+                    if (p.note.isNotEmpty)
+                      Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text('Note: ${p.note}',
+                              maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Color(0xFF8A5A00), fontWeight: FontWeight.w600))),
                     const SizedBox(height: 4),
                     Row(children: [
                       const Icon(Icons.calendar_today, size: 14, color: Brand.muted),
@@ -636,6 +641,7 @@ class _IssuePageState extends State<IssuePage> {
     final vis = _visible;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(head, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      if (c?.p != null) noteBanner(c!.p!.note),
       const SizedBox(height: 6),
       Row(children: [
         Expanded(
@@ -811,6 +817,7 @@ class _IssuePageState extends State<IssuePage> {
           ])),
         ]),
       ),
+      if (c.p != null && c.p!.note.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: noteBanner(c.p!.note)),
       // search / scan / qty
       Padding(
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),

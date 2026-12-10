@@ -820,7 +820,12 @@ class _RequestPageState extends State<RequestPage> {
         ]),
         Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(_cutoffText, style: TextStyle(fontSize: 12, color: cutoffInfo(app.cfg).$2 ? Brand.red : Brand.muted))),
         if (_o2o) Padding(padding: const EdgeInsets.only(bottom: 6), child: Align(alignment: Alignment.centerLeft, child: _fromChip())),
-        TextField(controller: note, enabled: !readonly, decoration: const InputDecoration(labelText: 'Note')),
+        TextField(
+            controller: note,
+            enabled: !readonly,
+            maxLines: 2,
+            minLines: 1,
+            decoration: const InputDecoration(labelText: 'Note for the store (optional)', hintText: 'Special message, e.g. "Need by 7am"')),
         const SizedBox(height: 6),
         Text(status, style: const TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 6),
@@ -1107,7 +1112,12 @@ class _RequestPageState extends State<RequestPage> {
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-        child: TextField(controller: note, enabled: !readonly, decoration: const InputDecoration(hintText: 'Note for the store (optional)')),
+        child: TextField(
+            controller: note,
+            enabled: !readonly,
+            maxLines: 3,
+            minLines: 1,
+            decoration: const InputDecoration(labelText: 'Note for the store (optional)', hintText: 'Special message, e.g. "Need by 7am"')),
       ),
       SizedBox(
         height: 44,
