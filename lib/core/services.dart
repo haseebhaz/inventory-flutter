@@ -35,7 +35,9 @@ const productFields = ['id', 'display_name', 'name', 'default_code', 'barcode', 
 
 /// A request typed in Odoo itself has no Send button: it counts as sent once nobody has changed
 /// it for this long (the shop is still adding products before that).
-const odooQuietMinutes = 30;
+/// Set in Settings ("Requests typed in Odoo reach the store after ... minutes"), default 30.
+Config? _liveCfg;
+int get odooQuietMinutes => ((_liveCfg?.data['odoo_quiet_minutes'] as num?)?.toInt() ?? 30).clamp(0, 1440);
 
 /// Draft made in Odoo, changed less than [odooQuietMinutes] ago: still being entered.
 bool odooEntering(Rec raw) {
@@ -56,7 +58,7 @@ const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_don
 /// Settings every device must share (kept once in Odoo); the rest stays per device.
 const sharedKeys = ['flow', 'picking_type_id', 'store_location_id', 'transit_location_id', 'outlets', 'department_level',
   'product_filter_label', 'product_filter_field', 'company_name', 'cutoff_time', 'vehicle_runs',
-  'scrap_location_ids', 'scrap_sources'];
+  'scrap_location_ids', 'scrap_sources', 'odoo_quiet_minutes'];
 const sharedFileName = 'carawan_inventory_settings.json';
 
 /// One expired / scrapped quantity (a done move into the scrap location).
@@ -237,7 +239,9 @@ class Service {
   DateTime _allAt = DateTime.fromMillisecondsSinceEpoch(0);
   Map<int, int>? _uomDec;
 
-  Service(this.c, this.cfg);
+  Service(this.c, this.cfg) {
+    _liveCfg = cfg;
+  }
 
   // ------------------------------------------------------------ signed-in user
   Rec? _me;

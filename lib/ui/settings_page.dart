@@ -40,6 +40,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final flabel = TextEditingController(text: str(c['product_filter_label']));
   late final ffield = TextEditingController(text: str(c['product_filter_field']));
   late final cutoff = TextEditingController(text: str(c['cutoff_time']));
+  late final quiet = TextEditingController(text: '${(c['odoo_quiet_minutes'] as num?)?.toInt() ?? 30}');
   bool loading = true;
 
   @override
@@ -85,6 +86,7 @@ class _SettingsPageState extends State<SettingsPage> {
     c['company_name'] = company.text.trim();
     c['product_filter_label'] = flabel.text.trim();
     c['product_filter_field'] = ffield.text.trim();
+    c['odoo_quiet_minutes'] = (int.tryParse(quiet.text.trim()) ?? 30).clamp(0, 1440);
     c['cutoff_time'] = RegExp(r'^\d{1,2}:\d\d$').hasMatch(cutoff.text.trim()) ? cutoff.text.trim() : '21:00';
     c['outlets'] = [
       for (final e in chosen.entries) {'location_id': e.key, 'name': e.value, if (otype[e.key] != null) 'picking_type_id': otype[e.key]}
@@ -339,6 +341,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   TextField(controller: company, decoration: const InputDecoration(labelText: 'Company name on prints')),
                   const SizedBox(height: 12),
                   TextField(controller: cutoff, decoration: const InputDecoration(labelText: 'Request cut-off time (HH:MM)')),
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: quiet,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                          labelText: 'Requests typed in Odoo: tell the store after (minutes)',
+                          helperText: 'Counted from the shop\'s last change in Odoo. 0 = at once. Requests made in the app are sent with Send.')),
                   const SizedBox(height: 12),
                   _dd<int>('Vehicle runs per day', (c['vehicle_runs'] as num?)?.toInt() ?? 3, [for (var i = 1; i <= 9; i++) (i, '$i')],
                       (v) => setState(() => c['vehicle_runs'] = v)),
