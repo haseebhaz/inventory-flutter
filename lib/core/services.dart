@@ -760,6 +760,8 @@ class Service {
       ..._reqDomain(),
       ['backorder_id', '=', false],
       ['state', '=', 'draft'],
+      // only recent ones block a new request: old forgotten drafts (over 30 days) are ignored
+      ['create_date', '>=', toOdoo(DateTime.now().subtract(const Duration(days: 30)))],
       ..._outletDom(outletId),
       ..._sourceDom(from),
     ], ['id', 'name', 'origin', 'scheduled_date'], order: 'id desc', limit: 1);
@@ -833,7 +835,10 @@ class Service {
   }
 
   /// Outlet cancel: only while nothing has been delivered yet.
-  Future<void> cancelRequest(Chain ch) async {
+  Future<void> cancelRequest(Chain ch, {bool store = true}) async {
+    if (!store && ch.state != stDraft && ch.state != stSent) {
+      throw AppError('The store has already accepted this request - only the store can cancel or close it now. Call the store.');
+    }
     if (ch.deliveries.isNotEmpty) throw AppError('Part of this request is already delivered. Ask the store to close the balance.');
     if (ch.members.any((p) => p.awaitingShop)) throw AppError('The store has already sent this request. Accept it in Receiving, or call the store.');
     if (ch.open == null && ch.state != stDraft && ch.state != stSent) throw AppError('This request is already closed or cancelled.');

@@ -54,7 +54,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
   Future<void> _cancel() async {
     final c = cur;
     if (c == null || !await confirm(context, 'Cancel', 'Cancel request ${c.name}?')) return;
-    await run(context, () => s.cancelRequest(c), title: 'Cancel');
+    await run(context, () => s.cancelRequest(c, store: app.isStore), title: 'Cancel');
     await refresh();
   }
 
@@ -168,8 +168,11 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
       ),
       const SizedBox(height: 6),
       Wrap(spacing: 6, runSpacing: 6, children: [
-        FilledButton(onPressed: () => app.openInRequest?.call(c), child: const Text('Open / edit')),
-        OutlinedButton(onPressed: _cancel, child: const Text('Cancel request')),
+        // accepted requests open read-only: "View"; outlets can cancel only before the store accepts
+        FilledButton(
+            onPressed: () => app.openInRequest?.call(c),
+            child: Text(c.state == stDraft || c.state == stSent ? 'Open / edit' : 'View')),
+        if (app.isStore || c.state == stDraft || c.state == stSent) OutlinedButton(onPressed: _cancel, child: const Text('Cancel request')),
         OutlinedButton(onPressed: _print, child: const Text('Print')),
         OutlinedButton(onPressed: _shortage, child: const Text('Shortage report')),
       ]),
