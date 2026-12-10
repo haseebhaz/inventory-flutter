@@ -70,7 +70,7 @@ class _ShellState extends State<Shell> {
   void _onNotes() {
     if (!mounted) return;
     setState(() {});
-    if (!_popupOpen && app.isStore && app.notifier.popups.isNotEmpty) _popup();
+    if (!_popupOpen && app.notifier.popups.isNotEmpty) _popup(); // store, or an outlet asked by another outlet
   }
 
   int _pageIndex(String title) => _pages().indexWhere((p) => p.title == title);
@@ -211,7 +211,8 @@ class _ShellState extends State<Shell> {
       PageDef('Request', Icons.add_box_outlined, () => RequestPage(app, key: k('req'))),
       PageDef('My requests', Icons.list_alt, () => MyRequestsPage(app, key: k('my'))),
       if (store) PageDef('Production', Icons.precision_manufacturing_outlined, () => ProductionPage(app, key: k('prod'))),
-      if (store) PageDef('Issue', Icons.local_shipping_outlined, () => IssuePage(app, key: k('iss'))),
+      // outlets: Issue lists what other outlets requested from them (direct flow)
+      if (store || app.cfg['flow'] == 'direct') PageDef('Issue', Icons.local_shipping_outlined, () => IssuePage(app, key: k('iss'))),
       PageDef('Receiving', Icons.move_to_inbox_outlined, () => ReceivePage(app, key: k('rcv'))),
       PageDef('Reports', Icons.bar_chart, () => ReportsPage(app, key: k('rep'))),
       PageDef('Expired', Icons.event_busy_outlined, () => ExpiredPage(app, key: k('exp'))),

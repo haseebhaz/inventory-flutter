@@ -338,8 +338,22 @@ class Service {
     final outs = store ? [for (final o in outlets()) o['location_id'] as int] : [if (myOutlet != null) myOutlet];
     if (outs.isEmpty) return out;
     final chs = await chains(outletIds: outs, from: since, includeCancelled: true);
+    // outlet users: requests other outlets made from this outlet ring like the store's
+    if (!store && direct && myOutlet != null) {
+      final others = [for (final o in outlets()) if (o['location_id'] != myOutlet) o['location_id'] as int];
+      if (others.isNotEmpty) {
+        for (final ch in await chains(outletIds: others, from: since, includeCancelled: false)) {
+          if (supplierOf(ch.root) == myOutlet && ch.state == stSent) {
+            out.add(Activity('new:${ch.id}', 'new', 'New request from ${ch.outlet}',
+                '${ch.root.name}  ·  ${ch.lines.length} lines  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}', ch.root.id, ch.outlet, ch));
+          }
+        }
+      }
+    }
     String req(Chain ch) => '${ch.root.name}  ·  ${ch.lines.length} lines  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}';
     for (final ch in chs) {
+      final sup = supplierOf(ch.root);
+      if (store && sup != null) continue; // outlet to outlet: not the main store's business
       if (store) {
         if (ch.state == stSent) {
           out.add(Activity('new:${ch.id}', 'new', 'New request - ${ch.outlet}', req(ch), ch.root.id, ch.outlet, ch));
@@ -351,7 +365,7 @@ class Service {
         }
       } else {
         if (ch.state != stDraft && ch.state != stSent && ch.state != 'Cancelled') {
-          out.add(Activity('acc:${ch.id}', 'accepted', 'Accepted by the store', req(ch), ch.root.id, ch.outlet, ch));
+          out.add(Activity('acc:${ch.id}', 'accepted', sup != null ? 'Opened by ${outletName(sup)}' : 'Accepted by the store', req(ch), ch.root.id, ch.outlet, ch));
         }
         for (final p in ch.members) {
           if (p.awaitingShop || (!direct && p.state == 'done')) {
@@ -465,6 +479,25 @@ class Service {
   }
 
   /// Requests of one shop.
+  // ------------------------------------------------------------ outlet to outlet
+  /// Stock locations of the outlets (a request whose SOURCE is one of them is outlet-to-outlet).
+  Set<int> get outletLocIds => {for (final o in outlets()) o['location_id'] as int};
+
+  /// The outlet that supplies this transfer, or null when it comes from the main store / production.
+  int? supplierOf(Picking p) {
+    if (!direct) return null;
+    final src = m2oId(p.raw['location_id']);
+    return src != null && outletLocIds.contains(src) && src != outletOf(p) ? src : null;
+  }
+
+  /// Domain part: only main-store requests (supplier null) or only those supplied by [supplier].
+  List _sourceDom(int? supplier) {
+    if (!direct) return [];
+    final locs = outletLocIds.toList();
+    if (supplier != null) return [['location_id', '=', supplier]];
+    return locs.isEmpty ? [] : [['location_id', 'not in', locs]];
+  }
+
   List _outletDom(int outletId) =>
       direct ? [['picking_type_id', '=', typeOf(outletId)]] : [['origin', '=like', '$reqPrefix$outletId/%']];
 
@@ -722,26 +755,30 @@ class Service {
   }
 
   /// The shop's request that is still Draft / Sent (not To Do yet), or null.
-  Future<Rec?> pendingRequest(int outletId) async {
+  Future<Rec?> pendingRequest(int outletId, {int? from}) async {
     final res = await c.searchRead('stock.picking', [
       ..._reqDomain(),
       ['backorder_id', '=', false],
       ['state', '=', 'draft'],
       ..._outletDom(outletId),
+      ..._sourceDom(from),
     ], ['id', 'name', 'origin', 'scheduled_date'], order: 'id desc', limit: 1);
     return res.isEmpty ? null : res.first;
   }
 
   /// Refused while the shop has another pending request (unless allowPending: store's own issue).
   Future<int> createRequest(int outletId, String scheduledUtc, String note, List<(Rec, double)> lines,
-      {required bool submit, bool allowPending = false}) async {
+      {required bool submit, bool allowPending = false, int? from}) async {
     checkSetup();
     _checkLines(lines);
+    if (from != null && (!direct || from == outletId)) throw AppError('Choose another outlet to request from.');
     if (!allowPending) {
-      final pend = await pendingRequest(outletId);
+      final pend = await pendingRequest(outletId, from: from);
       if (pend != null) throw PendingRequestExists(pend);
     }
-    final (ptype, src, dest) = await _route(outletId);
+    // outlet to outlet: the shop's own request type, only the source is the supplying outlet
+    final (ptype, defSrc, dest) = await _route(outletId);
+    final src = from ?? defSrc;
     final me = await myPartnerId();
     return c.create('stock.picking', {
       if (me != null) 'partner_id': me, // Contact = who made the request
@@ -943,9 +980,10 @@ class Service {
   }
 
   /// Individual transfers (an open one = what is still to deliver for a request).
+  /// [supplier]: requests other outlets made from this outlet; null = main-store requests only.
   Future<List<Picking>> requests({List<int>? outletIds, DateTime? from, DateTime? to, List<String>? states,
-      String dateField = 'scheduled_date', bool withLines = true}) async {
-    final dom = [..._reqDomain()];
+      String dateField = 'scheduled_date', bool withLines = true, int? supplier}) async {
+    final dom = [..._reqDomain(), ..._sourceDom(supplier)];
     if (direct && outletIds != null && outletIds.isNotEmpty) {
       // ask Odoo only for the ticked shops (not every shop's transfers, hidden afterwards)
       final types = [for (final o in outletIds) typeOf(o)].whereType<int>().toSet().toList();

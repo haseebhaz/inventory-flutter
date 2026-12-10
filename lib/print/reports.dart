@@ -52,11 +52,14 @@ class Src {
   final int tripNo;
   final int? run;
   final List<Line> lines;
+  /// supplying outlet (outlet to outlet), '' = main store
+  final String from;
   Src(this.outletId, this.outlet, this.name, this.state, this.scheduledDate, this.lines,
-      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run, this.requestedBy = ''});
-  factory Src.p(Picking p) => Src(p.outletId, p.outlet, p.name, stateLabel[p.state] ?? p.state, p.scheduledDate, p.lines,
-      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run, requestedBy: p.requestedBy);
-  factory Src.c(Chain c) => Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '', requestedBy: c.requestedBy);
+      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run, this.requestedBy = '', this.from = ''});
+  factory Src.p(Picking p, {String from = ''}) => Src(p.outletId, p.outlet, p.name, stateLabel[p.state] ?? p.state, p.scheduledDate, p.lines,
+      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run, requestedBy: p.requestedBy, from: from);
+  factory Src.c(Chain c, {String from = ''}) =>
+      Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '', requestedBy: c.requestedBy, from: from);
 }
 
 const reportTypes = {
@@ -308,7 +311,7 @@ Report shopWise(List<Src> ps, String per, String company, {required bool issue})
           (d) => RRow([d.line.code, _item(d.line), d.line.uom, _q(d.requested), d.issued > 0 ? _q(d.issued) : '-']));
       total = ['', 'TOTAL', '', _q(tr), _q(ti)];
     }
-    final refs = picks.map((p) => '${p.name} (${p.state})').join(', ');
+    final refs = picks.map((p) => '${p.name} (${p.state}${p.from.isNotEmpty ? ', from ${p.from}' : ''})').join(', ');
     final by = picks.map((p) => p.requestedBy).where((n) => n.isNotEmpty).toSet().join(', ');
     sections.add(Section('SHOP: ${picks.first.outlet}', cols, rows,
         total: total, meta: [('Ref', refs), if (by.isNotEmpty) ('Requested by', by)], pageBreak: sections.isNotEmpty, cutAfter: true));

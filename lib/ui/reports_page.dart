@@ -57,7 +57,7 @@ class _ReportsPageState extends State<ReportsPage> {
     final outs = shops.toList();
     switch (kind) {
       case 'dispatch':
-        data = (await s.dispatchData(from, to, outletIds: outs, run: vRun)).map(rp.Src.p).toList();
+        data = [for (final p in await s.dispatchData(from, to, outletIds: outs, run: vRun)) rp.Src.p(p, from: _from(s.supplierOf(p)))];
       case 'production':
       case 'picking':
         data = s.forProduction(await s.requests(outletIds: outs, from: from, to: to, states: openStates)).map(rp.Src.p).toList();
@@ -66,7 +66,7 @@ class _ReportsPageState extends State<ReportsPage> {
       default:
         data = (await s.chains(outletIds: outs, from: from, to: to, includeCancelled: false))
             .where((c) => c.state != stDraft)
-            .map(rp.Src.c)
+            .map((c) => rp.Src.c(c, from: _from(s.supplierOf(c.root))))
             .toList();
     }
     // optional order-number filter
@@ -76,6 +76,8 @@ class _ReportsPageState extends State<ReportsPage> {
       chains = chains.where((c) => rp.orderMatches(t, [c.name])).toList();
     }
   }
+
+  String _from(int? sup) => sup == null ? '' : s.outletName(sup);
 
   /// Pick order numbers from the requests found for the chosen dates and shops.
   Future<void> _chooseOrders() async {

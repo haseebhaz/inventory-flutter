@@ -35,6 +35,34 @@ class _RequestPageState extends State<RequestPage> {
   AppState get app => widget.app;
   Service get s => app.service!;
   int? outlet;
+  /// Outlet to outlet: request from this outlet instead of the main store (null = main store).
+  int? fromOutlet;
+  bool get _o2o => app.cfg['flow'] == 'direct';
+  List<Map<String, dynamic>> get _sources => [for (final o in s.outlets()) if (o['location_id'] != outlet) o];
+
+  Future<void> _setFrom(int? v) async {
+    if (v == fromOutlet) return;
+    // a new (unsaved) list stays; a pending request of the other source opens instead
+    final keep = editingId == null && !readonly ? [...lines] : null;
+    setState(() => fromOutlet = v);
+    await newRequest(confirmDiscard: false);
+    if (keep != null && keep.isNotEmpty && editingId == null && mounted) setState(() => lines = keep);
+  }
+
+  String get _fromName => fromOutlet == null ? 'Main store' : s.outletName(fromOutlet);
+
+  Widget _fromChip() {
+    if (!_o2o) return const SizedBox.shrink();
+    if (readonly || editingId != null) return PillChip('From: $_fromName', icon: Icons.arrow_forward);
+    return PopupMenuButton<int>(
+      onSelected: (v) => _setFrom(v < 0 ? null : v),
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: -1, child: Text('Main store (default)')),
+        for (final o in _sources) PopupMenuItem(value: o['location_id'] as int, child: Text(str(o['name']))),
+      ],
+      child: IgnorePointer(child: PillChip('From: $_fromName', icon: Icons.arrow_forward, dropdown: true, selected: fromOutlet != null)),
+    );
+  }
   late DateTime reqDate;
   final note = TextEditingController();
   final scan = TextEditingController();
@@ -259,7 +287,7 @@ class _RequestPageState extends State<RequestPage> {
   Future<bool> _openPending() async {
     if (outlet == null) return false;
     try {
-      final pend = await s.pendingRequest(outlet!);
+      final pend = await s.pendingRequest(outlet!, from: fromOutlet);
       if (pend == null) return false;
       final ch = (await s.chains(rootIds: [pend['id'] as int])).first;
       await _openChain(ch,
@@ -280,6 +308,7 @@ class _RequestPageState extends State<RequestPage> {
       final d = utcToLocal(ch.scheduledDate);
       if (d != null) reqDate = dateOnly(d);
       editingId = draft ? ch.id : null;
+      fromOutlet = s.supplierOf(ch.root);
       if (app.isStore && ch.outletId != null) outlet = ch.outletId;
       selLine = null;
     });
@@ -363,7 +392,7 @@ class _RequestPageState extends State<RequestPage> {
         pid = editingId;
       } else {
         try {
-          pid = await s.createRequest(outlet!, _schedUtc, note.text.trim(), ls, submit: submit);
+          pid = await s.createRequest(outlet!, _schedUtc, note.text.trim(), ls, submit: submit, from: fromOutlet);
         } on PendingRequestExists catch (e) {
           pend = e.pending;
         }
@@ -773,6 +802,7 @@ class _RequestPageState extends State<RequestPage> {
             items: [for (final o in s.outlets()) DropdownMenuItem(value: o['location_id'] as int, child: Text(str(o['name'])))],
             onChanged: (v) async {
               outlet = v;
+              if (fromOutlet == outlet) fromOutlet = null;
               await _reloadFavs();
               if (lines.isEmpty || editingId != null || readonly) await newRequest(confirmDiscard: false);
             },
@@ -789,6 +819,7 @@ class _RequestPageState extends State<RequestPage> {
                   : DateField('Required date', reqDate, (d) => setState(() => reqDate = d))),
         ]),
         Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(_cutoffText, style: TextStyle(fontSize: 12, color: cutoffInfo(app.cfg).$2 ? Brand.red : Brand.muted))),
+        if (_o2o) Padding(padding: const EdgeInsets.only(bottom: 6), child: Align(alignment: Alignment.centerLeft, child: _fromChip())),
         TextField(controller: note, enabled: !readonly, decoration: const InputDecoration(labelText: 'Note')),
         const SizedBox(height: 6),
         Text(status, style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -843,6 +874,7 @@ class _RequestPageState extends State<RequestPage> {
     return PopupMenuButton<int>(
       onSelected: (v) async {
         outlet = v;
+        if (fromOutlet == outlet) fromOutlet = null;
         await _reloadFavs();
         if (lines.isEmpty || editingId != null || readonly) await newRequest(confirmDiscard: false);
         setState(() {});
@@ -883,6 +915,7 @@ class _RequestPageState extends State<RequestPage> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 6, runSpacing: 6, children: [
             _shopChip(),
+            _fromChip(),
             readonly ? PillChip(fmtDate(reqDate), icon: Icons.calendar_today) : DateChip(reqDate, (d) => setState(() => reqDate = d)),
           ]),
           const SizedBox(height: 4),

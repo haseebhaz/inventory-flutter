@@ -142,7 +142,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
                     ]),
                   ),
                   if (ch.late) Padding(padding: const EdgeInsets.only(right: 6), child: statusChip('LATE', Brand.orange)),
-                  statusChip(ch.deliveries.length > 1 ? '${ch.state} (${ch.deliveries.length} trips)' : ch.state, chainColor(ch.state)),
+                  statusChip(_label(ch), chainColor(ch.state)),
                 ]),
               ),
             ),
@@ -200,5 +200,16 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
         Expanded(child: _details()),
       ])),
     ]);
+  }
+
+  /// Outlet-to-outlet: "Sent - waiting Town Store" / "from Town Store".
+  String _label(Chain ch) {
+    final sup = app.service!.supplierOf(ch.root);
+    var st = ch.state;
+    if (sup != null) {
+      final n = app.service!.outletName(sup);
+      st = st == stSent ? 'Sent - waiting $n' : '$st (from $n)';
+    }
+    return ch.deliveries.length > 1 ? '$st (${ch.deliveries.length} trips)' : st;
   }
 }

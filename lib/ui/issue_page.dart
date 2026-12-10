@@ -107,15 +107,16 @@ class _IssuePageState extends State<IssuePage> {
     }
     _addNewShops();
     if (!_fromSet) from = DateTime.now().subtract(const Duration(days: 1));
-    final ids = shops.toList();
+    // outlet user: every other outlet may ask this one
+    final ids = supplierMode ? [for (final o in s.outlets()) if (o['location_id'] != app.myOutlet) o['location_id'] as int] : shops.toList();
     final sw = Stopwatch()..start();
     final r = await run(context, () async {
       // Headings only (fast); a request's lines are read when it is opened.
       // accepted requests and kept balances: always, whatever their required date (late orders, old balances)
       // new requests: from the From day on, no end (orders after the cut-off are for the day after tomorrow)
       final both = await Future.wait([
-        s.requests(outletIds: ids, states: openStates, withLines: false),
-        s.requests(outletIds: ids, from: from, states: ['draft'], withLines: false),
+        s.requests(outletIds: ids, states: openStates, withLines: false, supplier: supplierMode ? app.myOutlet : null),
+        s.requests(outletIds: ids, from: from, states: ['draft'], withLines: false, supplier: supplierMode ? app.myOutlet : null),
       ]);
       return [...both[0], ...both[1]];
     }, title: 'Load');
@@ -181,7 +182,14 @@ class _IssuePageState extends State<IssuePage> {
       return;
     }
     var p = reqs[i];
-    if (!p.linesLoaded) {
+    var mustRead = !p.linesLoaded;
+    if (supplierMode && p.state == 'draft') {
+      // outlet to outlet: opening = accepting (no separate Accept step); the requester can't edit any more
+      final ok = await run(context, () => s.markTodo([p.id]), title: 'Open request');
+      if (ok == null || !mounted) return;
+      mustRead = true;
+    }
+    if (mustRead) {
       final full = await run(context, () => s.request(p.id), title: 'Open request');
       if (full == null || !mounted) return;
       if (!(openStates.contains(full.state) || full.state == 'draft') || full.awaitingShop) {
@@ -200,21 +208,29 @@ class _IssuePageState extends State<IssuePage> {
       sel = i;
       cur = _Cur(p, p.outletId, p.outlet);
       // quantities saved earlier (Save) come back
-      rows = [for (final l in p.lines) rp.IssueRow(l.product, l.code, l.barcode, l.name, l.department, l.uom, l.requested, l.saved, false)];
-      _base = [for (final r in rows) r.iss];
+      // outlet supplying another outlet: issued already filled with what was asked - change only the differences
+      rows = [
+        for (final l in p.lines)
+          rp.IssueRow(l.product, l.code, l.barcode, l.name, l.department, l.uom, l.requested, l.saved > 0 ? l.saved : (supplierMode ? l.requested : 0), false)
+      ];
+      _base = supplierMode ? [for (final _ in rows) 0.0] : [for (final r in rows) r.iss];
       dept = '';
       selRow = null;
     });
     scanFocus.requestFocus();
   }
 
+  /// Outlet user on the Issue page: supplies other outlets (their requests from this outlet, Send to outlet).
+  bool get supplierMode => !app.isStore;
+  String get sendLabel => supplierMode ? 'Send to outlet' : 'Issue without request';
+
   Future<bool> newUnrequested() async {
-    final outs = s.outlets();
+    final outs = [for (final o in s.outlets()) if (!supplierMode || o['location_id'] != app.myOutlet) o];
     if (_hasTyped && !await confirm(context, 'New issue', 'Issued quantities on screen are not saved and will be lost. Continue?')) return false;
     if (!mounted) return false;
     final o = await showDialog<Map<String, dynamic>>(
         context: context,
-        builder: (c) => SimpleDialog(title: const Text('No request selected.\nIssue without a request to shop:'), children: [
+        builder: (c) => SimpleDialog(title: Text(supplierMode ? 'Send from ${s.outletName(app.myOutlet)} to:' : 'No request selected.\nIssue without a request to shop:'), children: [
               for (final o in outs) SimpleDialogOption(onPressed: () => Navigator.pop(c, o), child: Text(str(o['name']))),
             ]));
     if (o == null) return false;
@@ -412,7 +428,8 @@ class _IssuePageState extends State<IssuePage> {
       try {
         if (pid == null) {
           if (ext.isEmpty) throw AppError('Add at least one product with an issued quantity.');
-          pid = created = await s.createRequest(c.outletId!, nowUtc(), noRequestNote, ext, submit: true, allowPending: true);
+          pid = created = await s.createRequest(c.outletId!, nowUtc(), noRequestNote, ext,
+              submit: true, allowPending: true, from: supplierMode ? app.myOutlet : null);
           await s.markTodo([pid]); // store's own issue: accepted at once
           iss = {for (final (p, q) in ext) p['id'] as int: q};
           ext = [];
@@ -474,10 +491,10 @@ class _IssuePageState extends State<IssuePage> {
                 _fromSet = true;
               }))),
           FilledButton(onPressed: load, child: const Text('Load requests')),
-          OutlinedButton(onPressed: markAllTodo, child: const Text('Accept all NEW')),
+          if (!supplierMode) OutlinedButton(onPressed: markAllTodo, child: const Text('Accept all NEW')),
         ]),
         const SizedBox(height: 6),
-        ShopChips(s.outlets(), shops, (v) => setState(() => shops = v)),
+        if (!supplierMode) ShopChips(s.outlets(), shops, (v) => setState(() => shops = v)),
       ]);
 
   Widget _list() => ListView.separated(
@@ -609,7 +626,7 @@ class _IssuePageState extends State<IssuePage> {
   Widget _detail() {
     final c = cur;
     final head = c == null
-        ? '${reqs.length} open requests${loadSecs != null ? ' (loaded in ${loadSecs!.toStringAsFixed(1)} s)' : ''}${reqs.any((p) => p.state == 'draft') ? ' - ${reqs.where((p) => p.state == 'draft').length} NEW (shops can still edit them until you Accept)' : ''}'
+        ? '${supplierMode ? 'Requests other outlets made from ${s.outletName(app.myOutlet)}: ' : ''}${reqs.length} open requests${loadSecs != null ? ' (loaded in ${loadSecs!.toStringAsFixed(1)} s)' : ''}${reqs.any((p) => p.state == 'draft') ? ' - ${reqs.where((p) => p.state == 'draft').length} NEW (shops can still edit them until you Accept)' : ''}'
         : c.p == null
             ? '${c.outlet}  -  ISSUE WITHOUT REQUEST'
             : '${c.outlet}  -  request ${c.p!.rootName}  -  trip ${c.p!.tripNo}  (required ${fmtDt(c.p!.scheduledDate, time: false)})'
@@ -974,7 +991,7 @@ class _IssuePageState extends State<IssuePage> {
         Align(
             alignment: Alignment.centerRight,
             child: OutlinedButton.icon(
-                onPressed: () => findProduct(), icon: const Icon(Icons.add), label: const Text('Issue without request'))),
+                onPressed: () => findProduct(), icon: const Icon(Icons.add), label: Text(sendLabel))),
       ]);
     }
     if (cur == null) {
@@ -982,7 +999,7 @@ class _IssuePageState extends State<IssuePage> {
         Container(color: Colors.white, child: ExpansionTile(title: const Text('Filters'), initiallyExpanded: false, children: [Padding(padding: const EdgeInsets.all(8), child: _filters())])),
         Expanded(child: RefreshIndicator(onRefresh: () => load(ask: false), child: _phoneCards())),
         bottomBar([
-          Expanded(child: OutlinedButton.icon(onPressed: () => findProduct(), icon: const Icon(Icons.add), label: const Text('Issue without request'))),
+          Expanded(child: OutlinedButton.icon(onPressed: () => findProduct(), icon: const Icon(Icons.add), label: Text(sendLabel))),
         ]),
       ]);
     }
