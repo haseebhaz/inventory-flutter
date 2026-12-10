@@ -49,7 +49,7 @@ bool odooEntering(Rec raw) {
 /// Minutes left before an Odoo draft counts as sent.
 int odooMinutesLeft(Rec raw) {
   final w = utcToLocal(raw['write_date']) ?? utcToLocal(raw['create_date']);
-  return w == null ? 0 : (odooQuietMinutes - DateTime.now().difference(w).inMinutes).clamp(1, odooQuietMinutes);
+  return w == null ? 0 : (odooQuietMinutes - DateTime.now().difference(w).inMinutes).clamp(1, odooQuietMinutes < 1 ? 1 : odooQuietMinutes);
 }
 
 const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_done', 'create_date', 'write_date', 'note',
