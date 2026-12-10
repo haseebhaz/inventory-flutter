@@ -20,6 +20,7 @@ import 'expired_page.dart';
 import 'reports_page.dart';
 import 'request_page.dart';
 import 'settings_page.dart';
+import 'stock_pages.dart';
 import 'theme.dart';
 import 'update_ui.dart' if (dart.library.js_interop) 'update_ui_web.dart';
 
@@ -27,7 +28,11 @@ class PageDef {
   final String title;
   final IconData icon;
   final Widget Function() build;
-  const PageDef(this.title, this.icon, this.build);
+  /// sidebar group heading shown above the first page of the group ('' = none)
+  final String group;
+  /// label on the phone's bottom tab (defaults to the title)
+  final String? tab;
+  const PageDef(this.title, this.icon, this.build, {this.group = '', this.tab});
 }
 
 class Shell extends StatefulWidget {
@@ -216,6 +221,13 @@ class _ShellState extends State<Shell> {
       PageDef('Receiving', Icons.move_to_inbox_outlined, () => ReceivePage(app, key: k('rcv'))),
       PageDef('Reports', Icons.bar_chart, () => ReportsPage(app, key: k('rep'))),
       PageDef('Expired', Icons.event_busy_outlined, () => ExpiredPage(app, key: k('exp'))),
+      // Stock section (read-only): users with Inventory rights in Odoo
+      if (app.stockRights) ...[
+        PageDef('Products', Icons.inventory_2_outlined, () => StockProductsPage(app, key: k('st_prod')), group: 'STOCK', tab: 'Stock'),
+        PageDef('Stock overview', Icons.table_chart_outlined, () => StockOverviewPage(app, key: k('st_over')), group: 'STOCK'),
+        PageDef('Stock ledger', Icons.receipt_long_outlined, () => StockLedgerPage(app, key: k('st_ledger')), group: 'STOCK'),
+        PageDef('Receipts & transfers', Icons.swap_horiz, () => StockTransfersPage(app, key: k('st_moves')), group: 'STOCK'),
+      ],
     ];
   }
 
@@ -331,22 +343,33 @@ class _ShellState extends State<Shell> {
                 const Padding(
                     padding: EdgeInsets.fromLTRB(18, 0, 16, 14),
                     child: Text('Odoo 18 · v$appVersion', style: TextStyle(color: Color(0xFF8D94A6), fontSize: 12))),
-                for (var i = 0; i < pages.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                    child: Material(
-                      color: i == app.pageIndex ? Brand.blue : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                      child: ListTile(
-                        dense: true,
-                        leading: Icon(pages[i].icon, color: i == app.pageIndex ? Colors.white : const Color(0xFFC5CAD6), size: 20),
-                        title: Text(pages[i].title,
-                            style: TextStyle(color: i == app.pageIndex ? Colors.white : const Color(0xFFC5CAD6), fontWeight: FontWeight.w600)),
-                        onTap: () => setState(() => app.go(i)),
+                Expanded(
+                  child: ListView(padding: EdgeInsets.zero, children: [
+                    for (var i = 0; i < pages.length; i++) ...[
+                      if (pages[i].group.isNotEmpty && (i == 0 || pages[i - 1].group != pages[i].group))
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 14, 12, 4),
+                          child: Text(pages[i].group,
+                              style: const TextStyle(color: Color(0xFF7F8AA6), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1)),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                        child: Material(
+                          color: i == app.pageIndex ? Brand.blue : Colors.transparent,
+                          borderRadius: BorderRadius.circular(6),
+                          child: ListTile(
+                            dense: true,
+                            visualDensity: pages[i].group.isNotEmpty ? VisualDensity.compact : null,
+                            leading: Icon(pages[i].icon, color: i == app.pageIndex ? Colors.white : const Color(0xFFC5CAD6), size: 20),
+                            title: Text(pages[i].title,
+                                style: TextStyle(color: i == app.pageIndex ? Colors.white : const Color(0xFFC5CAD6), fontWeight: FontWeight.w600)),
+                            onTap: () => setState(() => app.go(i)),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                const Spacer(),
+                    ],
+                  ]),
+                ),
                 _sideItem(Icons.settings_outlined, 'Settings', _openSettings),
                 _sideItem(Icons.info_outline, 'About', _about),
                 Padding(
@@ -380,10 +403,18 @@ class _ShellState extends State<Shell> {
       );
     }
 
-    // phone: app bar + bottom tabs (max 5; the rest in the menu)
-    final bottom = pages.length <= 5 ? pages : pages.take(4).toList();
-    final more = pages.length <= 5 ? <PageDef>[] : pages.skip(4).toList();
-    final inBottom = app.pageIndex < bottom.length;
+    // phone: app bar + bottom tabs (max 5; the rest in the menu). With the Stock section the first four
+    // screens stay as they are and "Stock" (Products) is the fifth tab.
+    final stockAt = pages.indexWhere((p) => p.group == 'STOCK');
+    final List<int> tabIdx;
+    if (stockAt >= 4) {
+      tabIdx = [0, 1, 2, 3, stockAt];
+    } else {
+      tabIdx = [for (var i = 0; i < pages.length && i < (pages.length <= 5 ? 5 : 4); i++) i];
+    }
+    final bottom = [for (final i in tabIdx) pages[i]];
+    final moreIdx = [for (var i = 0; i < pages.length; i++) if (!tabIdx.contains(i)) i];
+    final sel = tabIdx.indexOf(app.pageIndex);
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.white,
@@ -408,7 +439,7 @@ class _ShellState extends State<Shell> {
               if (v.startsWith('page:')) setState(() => app.go(int.parse(v.substring(5))));
             },
             itemBuilder: (_) => [
-              for (var i = 0; i < more.length; i++) PopupMenuItem(value: 'page:${bottom.length + i}', child: Text(more[i].title)),
+              for (final i in moreIdx) PopupMenuItem(value: 'page:$i', child: Text(pages[i].title)),
               const PopupMenuItem(value: 'settings', child: Text('Settings')),
               const PopupMenuItem(value: 'about', child: Text('About')),
               const PopupMenuItem(value: 'signout', child: Text('Sign out')),
@@ -420,9 +451,9 @@ class _ShellState extends State<Shell> {
       body: Padding(
           padding: const {'Request', 'Production', 'Issue'}.contains(current.title) ? EdgeInsets.zero : const EdgeInsets.all(8), child: body),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: inBottom ? app.pageIndex : bottom.length - 1,
-        onDestinationSelected: (i) => setState(() => app.go(i)),
-        destinations: [for (final p in bottom) NavigationDestination(icon: Icon(p.icon), label: p.title)],
+        selectedIndex: sel >= 0 ? sel : bottom.length - 1,
+        onDestinationSelected: (i) => setState(() => app.go(tabIdx[i])),
+        destinations: [for (final p in bottom) NavigationDestination(icon: Icon(p.icon), label: p.tab ?? p.title)],
       ),
     );
   }

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../core/config.dart';
 import '../core/odoo_client.dart';
 import '../core/services.dart';
+import '../core/stock_service.dart';
 import '../core/util.dart';
 import 'notifier.dart';
 
@@ -36,6 +37,10 @@ class AppState extends ChangeNotifier {
     Favourites.onChange = saveUserSoon;
   }
 
+  /// Stock section (read-only): shown to users with Inventory rights in Odoo.
+  StockService? stock;
+  bool stockRights = false;
+
   bool get signedIn => service != null;
   bool get isStore => cfg.isStore;
   int? get myOutlet => cfg['outlet_location_id'] as int?;
@@ -45,6 +50,14 @@ class AppState extends ChangeNotifier {
 
   void setClient(OdooClient c) {
     client = c;
+    stock = StockService(c);
+    stockRights = false;
+    stock!.hasInventoryRights().then((ok) {
+      if (identical(client, c) && ok != stockRights) {
+        stockRights = ok;
+        notifyListeners();
+      }
+    });
     _newService();
     notifyListeners();
     _afterSignIn();
@@ -164,6 +177,8 @@ class AppState extends ChangeNotifier {
     client?.close();
     client = null;
     service = null;
+    stock = null;
+    stockRights = false;
     pageIndex = 0;
     notifyListeners();
   }

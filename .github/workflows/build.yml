@@ -2,7 +2,7 @@ name: Build Windows + Android
 
 on:
   push:
-    branches: [main]
+    branches: [main, "stock-*"]
   workflow_dispatch:
     inputs:
       publish:

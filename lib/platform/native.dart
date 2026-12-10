@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:win32/win32.dart';
@@ -16,6 +18,15 @@ http.Client makeHttpClient(bool verifySsl) {
 }
 
 Future<void> writeFileBytes(String path, Uint8List bytes) => File(path).writeAsBytes(bytes);
+
+/// Phones: save a file in the app's folder and open it in the app chosen for it (Excel, Sheets...).
+Future<String> saveAndOpen(String name, Uint8List bytes, String mime) async {
+  final dir = await getApplicationDocumentsDirectory();
+  final f = File('${dir.path}${Platform.pathSeparator}$name');
+  await f.writeAsBytes(bytes);
+  await OpenFilex.open(f.path, type: mime);
+  return f.path;
+}
 
 /// ESC/POS bytes straight to a Windows printer queue (no driver rendering). Returns an error text or null.
 String? sendRawWindows(String printerName, Uint8List data) {
