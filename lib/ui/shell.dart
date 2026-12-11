@@ -222,12 +222,7 @@ class _ShellState extends State<Shell> {
       PageDef('Reports', Icons.bar_chart, () => ReportsPage(app, key: k('rep'))),
       PageDef('Expired', Icons.event_busy_outlined, () => ExpiredPage(app, key: k('exp'))),
       // Stock section (read-only): users with Inventory rights in Odoo
-      if (app.stockRights) ...[
-        PageDef('Products', Icons.inventory_2_outlined, () => StockProductsPage(app, key: k('st_prod')), group: 'STOCK', tab: 'Stock'),
-        PageDef('Stock overview', Icons.table_chart_outlined, () => StockOverviewPage(app, key: k('st_over')), group: 'STOCK'),
-        PageDef('Stock ledger', Icons.receipt_long_outlined, () => StockLedgerPage(app, key: k('st_ledger')), group: 'STOCK'),
-        PageDef('Receipts & transfers', Icons.swap_horiz, () => StockTransfersPage(app, key: k('st_moves')), group: 'STOCK'),
-      ],
+      if (app.stockRights) PageDef('Stock', Icons.inventory_2_outlined, () => StockHomePage(app, key: k('stock'))),
     ];
   }
 
@@ -404,8 +399,8 @@ class _ShellState extends State<Shell> {
     }
 
     // phone: app bar + bottom tabs (max 5; the rest in the menu). With the Stock section the first four
-    // screens stay as they are and "Stock" (Products) is the fifth tab.
-    final stockAt = pages.indexWhere((p) => p.group == 'STOCK');
+    // screens stay as they are and "Stock" is the fifth tab.
+    final stockAt = pages.indexWhere((p) => p.title == 'Stock');
     final List<int> tabIdx;
     if (stockAt >= 4) {
       tabIdx = [0, 1, 2, 3, stockAt];

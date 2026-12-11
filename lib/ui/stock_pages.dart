@@ -203,6 +203,58 @@ Future<bool> openByCode(BuildContext context, AppState app, String code) async {
   return true;
 }
 
+// ================================================================== Stock (one main-menu item)
+/// The Stock menu item: every stock screen is a tab here, never in the main menu.
+/// Tabs are built when first opened and kept, so switching back keeps filters and results.
+class StockHomePage extends StatefulWidget {
+  final AppState app;
+  const StockHomePage(this.app, {super.key});
+  @override
+  State<StockHomePage> createState() => _StockHomePageState();
+}
+
+class _StockHomePageState extends State<StockHomePage> with SingleTickerProviderStateMixin {
+  static const titles = ['Products', 'Stock overview', 'Stock ledger', 'Receipts & transfers'];
+  late final TabController tabs = TabController(length: titles.length, vsync: this)..addListener(_changed);
+  final Set<int> _opened = {0};
+
+  void _changed() {
+    if (!tabs.indexIsChanging && mounted) setState(() => _opened.add(tabs.index));
+  }
+
+  @override
+  void dispose() {
+    tabs.dispose();
+    super.dispose();
+  }
+
+  Widget _page(int i) => switch (i) {
+        0 => StockProductsPage(widget.app),
+        1 => StockOverviewPage(widget.app),
+        2 => StockLedgerPage(widget.app),
+        _ => StockTransfersPage(widget.app),
+      };
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Material(
+          color: Colors.white,
+          child: TabBar(
+            controller: tabs,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            tabs: [for (final t in titles) Tab(text: t)],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: IndexedStack(index: tabs.index, children: [
+            for (var i = 0; i < titles.length; i++) _opened.contains(i) ? _page(i) : const SizedBox.shrink(),
+          ]),
+        ),
+      ]);
+}
+
 // ================================================================== Products
 class StockProductsPage extends StatefulWidget {
   final AppState app;
