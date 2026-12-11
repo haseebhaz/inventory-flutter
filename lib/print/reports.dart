@@ -429,7 +429,15 @@ Report issueSheet(String outlet, String request, int tripNo, String scheduled, b
     String company, {int? run, String requestedBy = '', String note = ''}) {
   const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5),
     Col('Req', right: true, width: 6), Col('Issued', right: true, width: 7)];
-  final lines = [for (final r in rows) RRow([r.code, pname(r.product) + (r.extra ? ' (extra)' : ''), r.uom, _q(r.req), r.iss > 0 ? _q(r.iss) : '-'])];
+  // grouped under category (department) headings; inside a category the request's own order is kept
+  final order = <String>[];
+  for (final r in rows) {
+    final c = r.dept.trim();
+    if (!order.contains(c)) order.add(c);
+  }
+  final sorted = [for (final c in order) ...rows.where((r) => r.dept.trim() == c)];
+  final lines = _byCat(sorted, (r) => r.dept,
+      (r) => RRow([r.code, pname(r.product) + (r.extra ? ' (extra)' : ''), r.uom, _q(r.req), r.iss > 0 ? _q(r.iss) : '-']));
   final total = ['', 'TOTAL (${rows.length} items)', '', _q(_sum(rows.map((r) => r.req))), _q(_sum(rows.map((r) => r.iss)))];
   final meta = [('Request', request), ('Trip', '$tripNo'), ('Required', fmtDt(scheduled, time: false) + (late ? '  LATE' : ''))];
   if (run != null) meta.add(('Vehicle run', '$run'));
