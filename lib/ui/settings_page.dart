@@ -32,10 +32,35 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// The shop's own request type: one that delivers into this shop, preferring a name with "Req".
   int? _guessType(int loc) {
-    final into = ptypes.where((p) => m2oId(p['default_location_dest_id']) == loc).toList();
+    // delivers into this shop and does not take stock from a shop (its own or another)
+    final into = ptypes.where((p) {
+      final src = m2oId(p['default_location_src_id']);
+      return m2oId(p['default_location_dest_id']) == loc && src != null && src != loc && !chosen.containsKey(src);
+    }).toList();
     final req = into.where((p) => str(p['display_name']).toLowerCase().contains('req')).toList();
     return (req.isNotEmpty ? req : into).firstOrNull?['id'] as int?;
   }
+  /// Problem with a shop's request operation type, or null when it is fine: requests must come from the
+  /// store / production, never from the shop itself or another shop (the store would not see them).
+  String? _typeProblem(int loc) {
+    final id = otype[loc];
+    if (id == null) return null;
+    final t = ptypes.where((p) => p['id'] == id).firstOrNull;
+    if (t == null) return null;
+    final src = m2oId(t['default_location_src_id']);
+    final srcName = m2oName(t['default_location_src_id']);
+    if (src == null) return 'This operation type has no default source location in Odoo, so requests cannot be made.';
+    if (src == loc) {
+      return 'This operation type takes stock from this shop itself ($srcName). The store would never see its requests. '
+          "Choose the shop's request type (from Virtual Locations/Production), or change its default source location in Odoo.";
+    }
+    if (chosen.containsKey(src)) {
+      return 'This operation type takes stock from another shop ($srcName). The store would never see its requests. '
+          "Choose the shop's request type (from Virtual Locations/Production), or change its default source location in Odoo.";
+    }
+    return null;
+  }
+
   late final company = TextEditingController(text: str(c['company_name']));
   late final flabel = TextEditingController(text: str(c['product_filter_label']));
   late final ffield = TextEditingController(text: str(c['product_filter_field']));
@@ -98,6 +123,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (direct) {
       for (final e in chosen.entries) {
         if (otype[e.key] == null) missing.add('the request operation type of ${e.value}');
+        if (_typeProblem(e.key) != null) missing.add('a request operation type of ${e.value} that comes from the store / production (see the red note under it)');
       }
     } else {
       if (c['picking_type_id'] == null) missing.add('operation type');
@@ -262,6 +288,15 @@ class _SettingsPageState extends State<SettingsPage> {
                                   DropdownMenuItem(value: p['id'] as int, child: Text(str(p['display_name']), overflow: TextOverflow.ellipsis)),
                               ],
                               onChanged: (v) => setState(() => otype[l['id'] as int] = v),
+                            ),
+                          if (direct && chosen.containsKey(l['id']) && _typeProblem(l['id'] as int) != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2, bottom: 4),
+                              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                const Icon(Icons.warning_amber_rounded, color: Brand.red, size: 18),
+                                const SizedBox(width: 4),
+                                Expanded(child: Text(_typeProblem(l['id'] as int)!, style: const TextStyle(color: Brand.red, fontSize: 12.5))),
+                              ]),
                             ),
                         ]),
                       ),

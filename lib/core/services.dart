@@ -510,6 +510,15 @@ class Service {
     final r = (await c.read('stock.picking.type', [t], ['default_location_src_id'])).first;
     final src = m2oId(r['default_location_src_id']);
     if (src == null) throw AppError('The operation type of ${outletName(outletId)} has no default source location in Odoo.');
+    // A request must come from the store / production. From the shop itself (or another shop) the store's
+    // Issue and Production screens would never show it, so it could not be accepted.
+    if (src == outletId || outletLocIds.contains(src)) {
+      final from = src == outletId ? '${outletName(outletId)} itself' : 'another shop (${outletName(src)})';
+      throw AppError("This request was not sent: ${outletName(outletId)}'s request operation type takes stock from $from "
+          "(${m2oName(r['default_location_src_id'])}), so the store would never see it.\n\n"
+          'Please ask the administrator to fix it: in Odoo set that operation type\'s default source location to '
+          "Virtual Locations/Production, or choose the shop's own request operation type in Settings.");
+    }
     return (t, src, outletId);
   }
 
