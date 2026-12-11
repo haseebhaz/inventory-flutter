@@ -16,6 +16,9 @@ import 'theme.dart';
 final _money = NumberFormat('#,##0.00');
 String _q(double v) => NumberFormat('#,##0.###').format(v);
 
+/// Quantity with its unit of measure, e.g. "1,944 Pc" / "12.5 Kg".
+String _qu(double v, String uom) => uom.isEmpty ? _q(v) : '${_q(v)} $uom';
+
 Color? _statusColor(String s) => switch (s) {
       'Negative' || 'Out' => const Color(0xFFFFE0E0),
       'Low' => Brand.orange,
@@ -26,9 +29,9 @@ Color? _statusColor(String s) => switch (s) {
 // ------------------------------------------------------------------ small building blocks
 class _Kpi extends StatelessWidget {
   final String label, value;
-  final String sub;
+  final String sub, unit;
   final Color? color;
-  const _Kpi(this.label, this.value, {this.sub = '', this.color});
+  const _Kpi(this.label, this.value, {this.sub = '', this.color, this.unit = ''});
   @override
   Widget build(BuildContext context) => Card(
         child: Padding(
@@ -36,7 +39,10 @@ class _Kpi extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(label, style: const TextStyle(color: Brand.muted, fontSize: 12, fontWeight: FontWeight.w600)),
             const SizedBox(height: 2),
-            Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color ?? Brand.text, fontFeatures: tabular)),
+            Text.rich(TextSpan(children: [
+              TextSpan(text: value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: color ?? Brand.text, fontFeatures: tabular)),
+              if (unit.isNotEmpty) TextSpan(text: ' $unit', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Brand.muted)),
+            ])),
             if (sub.isNotEmpty) Text(sub, style: subStyle),
           ]),
         ),
@@ -276,10 +282,10 @@ class _StockProductsPageState extends State<StockProductsPage> {
         ('Show', _showLabel(show)),
         if (search.text.trim().isNotEmpty) ('Search', search.text.trim()),
       ],
-      ['Product', 'Barcode', 'Category', 'UoM', 'On hand', 'Available', 'Reserved', 'Incoming', 'Forecast', 'Cost', 'Sales price', 'Status'],
+      ['Product', 'UoM', 'Barcode', 'Category', 'On hand', 'Available', 'Reserved', 'Incoming', 'Forecast', 'Cost', 'Sales price', 'Status'],
       [
         for (final p in all)
-          [p.name, p.barcode, p.category, p.uom, p.onHand, p.available, p.reserved, p.incoming, p.forecast, p.cost, p.price, p.status]
+          [p.name, p.uom, p.barcode, p.category, p.onHand, p.available, p.reserved, p.incoming, p.forecast, p.cost, p.price, p.status]
       ],
       numeric: {4, 5, 6, 7, 8, 9, 10},
     );
@@ -366,9 +372,9 @@ class _StockProductsPageState extends State<StockProductsPage> {
     } else if (wide) {
       body = SimpleTable(const [
         TCol('Product', flex: 5),
+        TCol('UoM', flex: 2),
         TCol('Barcode', flex: 3),
         TCol('Category', flex: 3),
-        TCol('UoM'),
         TCol('On hand', flex: 2, right: true),
         TCol('Available', flex: 2, right: true),
         TCol('Reserved', flex: 2, right: true),
@@ -379,8 +385,8 @@ class _StockProductsPageState extends State<StockProductsPage> {
         TCol('Status', flex: 2),
       ], [
         for (final p in items)
-          [p.name, p.barcode, p.category, p.uom, _q(p.onHand), _q(p.available), _q(p.reserved), _q(p.incoming), _q(p.forecast),
-            _money.format(p.cost), _money.format(p.price), p.status]
+          [p.name, p.uom, p.barcode, p.category, _qu(p.onHand, p.uom), _qu(p.available, p.uom), _qu(p.reserved, p.uom),
+            _qu(p.incoming, p.uom), _qu(p.forecast, p.uom), _money.format(p.cost), _money.format(p.price), p.status]
       ], colors: [for (final p in items) _statusColor(p.status)], onTap: (i) => _open(items[i]));
     } else {
       body = items.isEmpty
@@ -395,10 +401,10 @@ class _StockProductsPageState extends State<StockProductsPage> {
                   child: ListTile(
                     leading: _thumb(p.image),
                     title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('${p.barcode.isEmpty ? p.category : p.barcode} · ${p.status}', style: subStyle),
+                    subtitle: Text('UoM ${p.uom} · ${p.barcode.isEmpty ? p.category : p.barcode} · ${p.status}', style: subStyle),
                     trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                      Text('${_q(p.onHand)} ${p.uom}', style: const TextStyle(fontWeight: FontWeight.bold, fontFeatures: tabular)),
-                      Text('free ${_q(p.available)}', style: subStyle),
+                      Text(_qu(p.onHand, p.uom), style: const TextStyle(fontWeight: FontWeight.bold, fontFeatures: tabular)),
+                      Text('free ${_qu(p.available, p.uom)}', style: subStyle),
                     ]),
                     onTap: () => _open(p),
                   ),
@@ -495,22 +501,24 @@ class _ProductStockPageState extends State<ProductStockPage> {
     final scanned = widget.packaging;
     final info = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(p.name, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-      Text([if (p.barcode.isNotEmpty) 'Barcode ${p.barcode}', p.category, p.uom].where((e) => e.isNotEmpty).join(' · '), style: subStyle),
+      Text([if (p.barcode.isNotEmpty) 'Barcode ${p.barcode}', p.category].where((e) => e.isNotEmpty).join(' · '), style: subStyle),
+      const SizedBox(height: 4),
+      statusChip('Unit of measure: ${p.uom.isEmpty ? '—' : p.uom}', Brand.blueTint),
       const SizedBox(height: 6),
       Wrap(spacing: 6, runSpacing: 4, children: [
         statusChip(p.status, _statusColor(p.status) ?? Brand.green),
-        if (scanned != null) statusChip('Scanned: ${scanned['name']} = ${_q(numOf(scanned['qty']))} ${p.uom}', Brand.newBlue),
+        if (scanned != null) statusChip('Scanned: ${scanned['name']} = ${_qu(numOf(scanned['qty']), p.uom)}', Brand.newBlue),
         for (final k in packs)
-          statusChip('${k['name']}: ${_q(numOf(k['qty']))}${str(k['barcode']).isEmpty ? '' : ' · ${k['barcode']}'}', Brand.grey),
+          statusChip('${k['name']}: ${_qu(numOf(k['qty']), p.uom)}${str(k['barcode']).isEmpty ? '' : ' · ${k['barcode']}'}', Brand.grey),
       ]),
     ]);
     final kpis = [
-      _Kpi('On hand', _q(p.onHand)),
-      _Kpi('Available', _q(p.available)),
-      _Kpi('Reserved', _q(p.reserved)),
-      _Kpi('Incoming', _q(p.incoming)),
-      _Kpi('Forecast', _q(p.forecast), color: p.forecast < 0 ? Brand.red : null),
-      _Kpi('Value at cost', _money.format(p.value), sub: 'cost ${_money.format(p.cost)}'),
+      _Kpi('On hand', _q(p.onHand), unit: p.uom),
+      _Kpi('Available', _q(p.available), unit: p.uom),
+      _Kpi('Reserved', _q(p.reserved), unit: p.uom),
+      _Kpi('Incoming', _q(p.incoming), unit: p.uom),
+      _Kpi('Forecast', _q(p.forecast), unit: p.uom, color: p.forecast < 0 ? Brand.red : null),
+      _Kpi('Value at cost', _money.format(p.value), sub: 'cost ${_money.format(p.cost)} per ${p.uom}'),
     ];
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -521,7 +529,7 @@ class _ProductStockPageState extends State<ProductStockPage> {
     );
   }
 
-  Widget _locations() {
+  Widget _locations(String u) {
     final tq = quants.fold<double>(0, (a, q) => a + q.qty), tr = quants.fold<double>(0, (a, q) => a + q.reserved);
     return SimpleTable(const [
       TCol('Warehouse', flex: 3),
@@ -530,15 +538,15 @@ class _ProductStockPageState extends State<ProductStockPage> {
       TCol('Reserved', flex: 2, right: true),
       TCol('Available', flex: 2, right: true),
     ], [
-      for (final q in quants) [q.warehouse, q.location, _q(q.qty), _q(q.reserved), _q(q.available)],
-      if (quants.isNotEmpty) ['', 'Total', _q(tq), _q(tr), _q(tq - tr)],
+      for (final q in quants) [q.warehouse, q.location, _qu(q.qty, u), _qu(q.reserved, u), _qu(q.available, u)],
+      if (quants.isNotEmpty) ['', 'Total', _qu(tq, u), _qu(tr, u), _qu(tq - tr, u)],
     ], colors: [
       for (final q in quants) q.qty < 0 ? const Color(0xFFFFE0E0) : null,
       if (quants.isNotEmpty) const Color(0xFFF3F5F9),
     ]);
   }
 
-  Widget _timeline() => moves.isEmpty
+  Widget _timeline(String u) => moves.isEmpty
       ? const Center(child: Text('No done movements yet', style: TextStyle(color: Brand.muted)))
       : ListView.separated(
           itemCount: moves.length,
@@ -546,12 +554,12 @@ class _ProductStockPageState extends State<ProductStockPage> {
           itemBuilder: (c, i) {
             final m = moves[i];
             final inQ = m.qtyIn > 0, outQ = m.qtyOut > 0;
-            final label = inQ ? '+${_q(m.qtyIn)}' : (outQ ? '−${_q(m.qtyOut)}' : '⇄');
+            final label = inQ ? '+${_qu(m.qtyIn, u)}' : (outQ ? '−${_qu(m.qtyOut, u)}' : '⇄');
             final col = inQ ? Brand.green : (outQ ? const Color(0xFFFFE0E0) : Brand.newBlue);
             return ListTile(
               dense: true,
               leading: Container(
-                width: 70,
+                width: 96,
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(8)),
                 child: Text(label, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontFeatures: tabular)),
@@ -576,7 +584,7 @@ class _ProductStockPageState extends State<ProductStockPage> {
         child: Column(children: [
           const TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: [Tab(text: 'Stock by location'), Tab(text: 'Movements')]),
           const SizedBox(height: 8),
-          Expanded(child: TabBarView(children: [_locations(), Card(child: _timeline())])),
+          Expanded(child: TabBarView(children: [_locations(prod.uom), Card(child: _timeline(prod.uom))])),
         ]),
       );
       body = Padding(
@@ -680,6 +688,12 @@ class _StockOverviewPageState extends State<StockOverviewPage> {
 
   double _sum(double Function(StockProduct) f) => all.fold(0.0, (a, p) => a + f(p));
 
+  /// Totals add different units together (Kg + Pc + Bag): say so, or name the one unit.
+  String _unitsNote() {
+    final u = all.map((p) => p.uom).toSet();
+    return u.length == 1 ? u.first : (u.isEmpty ? '' : 'mixed units (${u.length})');
+  }
+
   Future<ExportTable> _export() async => ExportTable(
         'Stock overview',
         [
@@ -728,9 +742,9 @@ class _StockOverviewPageState extends State<StockOverviewPage> {
       if (!loading && error == null)
         _kpiRow(context, [
           _Kpi('Products', '${all.length}'),
-          _Kpi('On hand', _q(_sum((p) => p.onHand))),
-          _Kpi('Reserved', _q(_sum((p) => p.reserved))),
-          _Kpi('Incoming', _q(_sum((p) => p.incoming))),
+          _Kpi('On hand', _q(_sum((p) => p.onHand)), sub: _unitsNote()),
+          _Kpi('Reserved', _q(_sum((p) => p.reserved)), sub: _unitsNote()),
+          _Kpi('Incoming', _q(_sum((p) => p.incoming)), sub: _unitsNote()),
           _Kpi('Value at cost', _money.format(_sum((p) => p.value))),
         ]),
       const SizedBox(height: 8),
@@ -749,7 +763,7 @@ class _StockOverviewPageState extends State<StockOverviewPage> {
     } else {
       final pages = (all.length / pageSize).ceil();
       final slice = all.skip(page * pageSize).take(pageSize).toList();
-      final shown = wide ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : [1, 3, 5];
+      final shown = wide ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : [1, 2, 3, 5];
       body = Column(children: [
         // sort: tap a column name
         SizedBox(
@@ -778,7 +792,7 @@ class _StockOverviewPageState extends State<StockOverviewPage> {
             [for (final i in shown) TCol(cols[i], flex: i == 1 ? 5 : (i == 0 ? 3 : 2), right: i >= 3)],
             [
               for (final p in slice)
-                [for (final i in shown) i == 9 ? _money.format(p.value) : (i >= 3 ? _q(_row(p)[i] as double) : '${_row(p)[i]}')]
+                [for (final i in shown) i == 9 ? _money.format(p.value) : (i >= 3 ? _qu(_row(p)[i] as double, p.uom) : '${_row(p)[i]}')]
             ],
             colors: [for (final p in slice) _statusColor(p.status)],
             onTap: (i) => Navigator.push(context, MaterialPageRoute(builder: (_) => ProductStockPage(app, slice[i].id))),
@@ -865,7 +879,7 @@ class _StockLedgerPageState extends State<StockLedgerPage> {
         ('Opening', '${_q(opening)} ${p.uom}'),
         ('Closing', '${_q(opening + _in - _out)} ${p.uom}'),
       ],
-      ['Date', 'Reference', 'Type', 'From', 'To', 'In', 'Out', 'Balance', 'Lot', 'User'],
+      ['Date', 'Reference', 'Type', 'From', 'To', 'In (${p.uom})', 'Out (${p.uom})', 'Balance (${p.uom})', 'Lot', 'User'],
       [
         ['', 'Opening balance', '', '', '', null, null, opening, '', ''],
         for (final l in lines) [fmtDt(l.date), l.reference, l.type, l.from, l.to, l.qtyIn, l.qtyOut, l.balance, l.lot, l.user],
@@ -880,7 +894,7 @@ class _StockLedgerPageState extends State<StockLedgerPage> {
     final wide = isWide(context);
     final p = product;
     final pickBtn = OutlinedButton.icon(
-        onPressed: _pick, icon: const Icon(Icons.search), label: Text(p == null ? 'Choose product…' : p.name, overflow: TextOverflow.ellipsis));
+        onPressed: _pick, icon: const Icon(Icons.search), label: Text(p == null ? 'Choose product…' : '${p.name} (${p.uom})', overflow: TextOverflow.ellipsis));
     final scopeF = _ScopeField(app, scope, (v) {
       scope = v;
       _load();
@@ -926,18 +940,19 @@ class _StockLedgerPageState extends State<StockLedgerPage> {
       body = const Center(child: CircularProgressIndicator());
     } else {
       final closing = opening + _in - _out;
-      final colsW = const [
+      final u = p.uom;
+      final colsW = [
         TCol('Date', flex: 3),
         TCol('Reference', flex: 3),
         TCol('Type', flex: 2),
         TCol('From', flex: 3),
         TCol('To', flex: 3),
-        TCol('In', flex: 2, right: true),
-        TCol('Out', flex: 2, right: true),
-        TCol('Balance', flex: 2, right: true),
+        TCol('In ($u)', flex: 2, right: true),
+        TCol('Out ($u)', flex: 2, right: true),
+        TCol('Balance ($u)', flex: 2, right: true),
         TCol('User', flex: 2),
       ];
-      final colsN = const [TCol('Date / reference', flex: 5), TCol('In', flex: 2, right: true), TCol('Out', flex: 2, right: true), TCol('Bal.', flex: 2, right: true)];
+      final colsN = [TCol('Date / reference', flex: 5), TCol('In ($u)', flex: 2, right: true), TCol('Out ($u)', flex: 2, right: true), TCol('Bal. ($u)', flex: 2, right: true)];
       String z(double v) => v == 0 ? '' : _q(v);
       body = Column(children: [
         Expanded(
@@ -958,8 +973,8 @@ class _StockLedgerPageState extends State<StockLedgerPage> {
         Panel(
           child: Row(children: [
             Expanded(
-                child: Text('Opening ${_q(opening)} · In ${_q(_in)} · Out ${_q(_out)}', style: const TextStyle(fontWeight: FontWeight.w600))),
-            Text('Closing ${_q(closing)} ${p.uom}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                child: Text('Opening ${_qu(opening, u)} · In ${_qu(_in, u)} · Out ${_qu(_out, u)}', style: const TextStyle(fontWeight: FontWeight.w600))),
+            Text('Closing ${_qu(closing, u)}', style: const TextStyle(fontWeight: FontWeight.bold)),
           ]),
         ),
         if (wide)
@@ -1039,7 +1054,7 @@ class _StockProductPickerState extends State<_StockProductPicker> {
             const SizedBox(height: 8),
             Expanded(
               child: SimpleTable(const [TCol('Product', flex: 6), TCol('On hand', flex: 2, right: true), TCol('UoM', flex: 2)],
-                  [for (final p in items) [p.name, _q(p.onHand), p.uom]], onTap: (i) => Navigator.pop(context, items[i])),
+                  [for (final p in items) [p.name, _qu(p.onHand, p.uom), p.uom]], onTap: (i) => Navigator.pop(context, items[i])),
             ),
           ]),
         ),
@@ -1161,7 +1176,9 @@ class _StockTransfersPageState extends State<StockTransfersPage> {
                       TCol('Reserved / done', flex: 2, right: true),
                       TCol('UoM', flex: 2),
                     ], [
-                      for (final l in lines) [m2oName(l['product_id']), _q(numOf(l['product_uom_qty'])), _q(numOf(l['quantity'])), m2oName(l['product_uom'])]
+                      for (final l in lines)
+                        [m2oName(l['product_id']), _qu(numOf(l['product_uom_qty']), m2oName(l['product_uom'])),
+                          _qu(numOf(l['quantity']), m2oName(l['product_uom'])), m2oName(l['product_uom'])]
                     ]),
                   ),
                 ]),
