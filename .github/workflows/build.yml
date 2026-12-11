@@ -55,6 +55,13 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v5
+      # GitHub's newer Windows images have no unzip on PATH; Git for Windows ships one (needed by flutter-action)
+      - name: unzip on PATH
+        shell: pwsh
+        run: |
+          if (Get-Command unzip -ErrorAction SilentlyContinue) { exit 0 }
+          if (Test-Path "C:\Program Files\Git\usr\bin\unzip.exe") { "C:\Program Files\Git\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+          else { choco install unzip -y --no-progress }
       - uses: subosito/flutter-action@v2
         with: { channel: stable, cache: true }
       - name: Version
