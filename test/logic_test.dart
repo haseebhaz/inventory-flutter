@@ -60,7 +60,17 @@ void main() {
     ];
     final r = productionSheet(ps, 'thermal_wide', '13-12-2026', 'carawan');
     expect(r.sections.first.columns.length, 9); // product, uom, 6 shops, total
-    final text = String.fromCharCodes(escposText(r, chars: 69).where((b) => b == 10 || (b >= 32 && b < 127)));
+    // printable text only: skip ESC / GS commands (command byte + 2 parameter bytes)
+    final raw = escposText(r, chars: 69);
+    final keep = <int>[];
+    for (var i = 0; i < raw.length; i++) {
+      if (raw[i] == 27 || raw[i] == 29) {
+        i += 2;
+        continue;
+      }
+      if (raw[i] == 10 || (raw[i] >= 32 && raw[i] < 127)) keep.add(raw[i]);
+    }
+    final text = String.fromCharCodes(keep);
     for (final line in text.split('\n')) {
       expect(line.length <= 69, true, reason: line);
     }
