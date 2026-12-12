@@ -74,6 +74,6 @@ void main() {
     for (final line in text.split('\n')) {
       expect(line.length <= 69, true, reason: line);
     }
-    expect(text.contains('Manaz'), true);
+    expect(text.contains('Mnsr'), true);
   });
 }

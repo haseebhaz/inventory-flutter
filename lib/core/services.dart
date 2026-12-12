@@ -58,7 +58,7 @@ const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_don
 /// Settings every device must share (kept once in Odoo); the rest stays per device.
 const sharedKeys = ['flow', 'picking_type_id', 'store_location_id', 'transit_location_id', 'outlets', 'department_level',
   'product_filter_label', 'product_filter_field', 'company_name', 'cutoff_time', 'vehicle_runs',
-  'scrap_location_ids', 'scrap_sources', 'odoo_quiet_minutes'];
+  'scrap_location_ids', 'scrap_sources', 'odoo_quiet_minutes', 'shop_short_names'];
 const sharedFileName = 'carawan_inventory_settings.json';
 
 /// One expired / scrapped quantity (a done move into the scrap location).
@@ -241,6 +241,7 @@ class Service {
 
   Service(this.c, this.cfg) {
     _liveCfg = cfg;
+    shopShortSource = () => (cfg.data['shop_short_names'] as String?) ?? defaultShopShortNames;
   }
 
   // ------------------------------------------------------------ signed-in user

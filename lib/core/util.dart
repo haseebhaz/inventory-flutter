@@ -76,3 +76,18 @@ double? parseQty(String v) {
   final q = double.tryParse(v.trim().replaceAll(',', '.'));
   return q == null || q <= 0 ? null : q;
 }
+
+
+/// Short shop codes for narrow print columns, from Settings ("CB Quisais = CBq", one per line).
+const defaultShopShortNames = 'CB Quisais = CBq\nCB Sharjah = Cbs\nManazir Store = Mnsr\nNoud Store = Noud\nTown Store = Town\nYahar Store = Yahr\nDHAX = DHA';
+String Function()? shopShortSource;
+Map<String, String> shopShortNameMap() {
+  final out = <String, String>{};
+  for (final line in (shopShortSource?.call() ?? defaultShopShortNames).split(RegExp(r'[\n;]'))) {
+    final i = line.indexOf('=');
+    if (i <= 0) continue;
+    final k = line.substring(0, i).trim().toLowerCase(), v = line.substring(i + 1).trim();
+    if (k.isNotEmpty && v.isNotEmpty) out[k] = v.length > 5 ? v.substring(0, 5) : v;
+  }
+  return out;
+}

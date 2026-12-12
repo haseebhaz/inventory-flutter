@@ -65,6 +65,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final flabel = TextEditingController(text: str(c['product_filter_label']));
   late final ffield = TextEditingController(text: str(c['product_filter_field']));
   late final cutoff = TextEditingController(text: str(c['cutoff_time']));
+  late final shortNames = TextEditingController(text: (c['shop_short_names'] as String?) ?? defaultShopShortNames);
   late final quiet = TextEditingController(text: '${(c['odoo_quiet_minutes'] as num?)?.toInt() ?? 30}');
   bool loading = true;
 
@@ -111,6 +112,7 @@ class _SettingsPageState extends State<SettingsPage> {
     c['company_name'] = company.text.trim();
     c['product_filter_label'] = flabel.text.trim();
     c['product_filter_field'] = ffield.text.trim();
+    c['shop_short_names'] = shortNames.text.trim();
     c['odoo_quiet_minutes'] = (int.tryParse(quiet.text.trim()) ?? 30).clamp(0, 1440);
     c['cutoff_time'] = RegExp(r'^\d{1,2}:\d\d$').hasMatch(cutoff.text.trim()) ? cutoff.text.trim() : '21:00';
     c['outlets'] = [
@@ -376,6 +378,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   TextField(controller: company, decoration: const InputDecoration(labelText: 'Company name on prints')),
                   const SizedBox(height: 12),
                   TextField(controller: cutoff, decoration: const InputDecoration(labelText: 'Request cut-off time (HH:MM)')),
+                  const SizedBox(height: 12),
+                  TextField(
+                      controller: shortNames,
+                      maxLines: 8,
+                      minLines: 3,
+                      decoration: const InputDecoration(
+                          labelText: 'Short shop names (4 inch print columns)',
+                          helperText: 'One per line: Shop name = code (max 5 letters), e.g. CB Quisais = CBq')),
                   const SizedBox(height: 12),
                   TextField(
                       controller: quiet,

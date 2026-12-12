@@ -553,7 +553,13 @@ Report expiredReport(String kind, List<ScrapLine> ls, String per, String company
 /// "Manazir Store" -> "Manaz", "Town Store" -> "Town". Unique: a number is added when two clash.
 Map<String, String> shortShopNames(List<String> names) {
   final out = <String, String>{};
+  final set = shopShortNameMap(); // codes chosen in Settings win
   for (final n in names) {
+    final fixed = set[n.trim().toLowerCase()] ?? set[n.trim().toLowerCase().replaceAll(RegExp(r'\s*store$'), '')];
+    if (fixed != null && !out.containsValue(fixed)) {
+      out[n] = fixed;
+      continue;
+    }
     final w = n.split(RegExp(r'\s+')).where((x) => x.isNotEmpty && x.toLowerCase() != 'store').toList();
     String s;
     if (w.isEmpty) {
