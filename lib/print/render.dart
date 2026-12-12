@@ -234,7 +234,7 @@ Uint8List escposText(Report r, {int chars = 48, bool cut = true}) {
     if (r.title == 'PRINTER TEST') {
       // width check: choose the largest number whose line prints on ONE line (Settings > Characters per line)
       out.addAll(_enc('\nWidth check - choose the largest number\nthat prints on ONE line:\n'));
-      for (final n in [32, 42, 48, 56]) {
+      for (final n in [32, 42, 48, 56, 69]) {
         out..addAll(_enc('$n ${'-' * (n - 4)}>|'))..add(10);
       }
     }

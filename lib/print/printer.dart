@@ -132,7 +132,11 @@ Future<void> sendBluetooth(String address, Uint8List data) async {
     }
     if (!connected) {
       connected = await PrintBluetoothThermal.connect(macPrinterAddress: address);
-      if (connected) _btConnectedTo = address;
+      if (connected) {
+        _btConnectedTo = address;
+        // many printers (Bixolon, Zebra...) drop data sent the moment the link opens
+        await Future.delayed(const Duration(milliseconds: 800));
+      }
     }
     return connected;
   }
@@ -148,11 +152,16 @@ Future<void> sendBluetooth(String address, Uint8List data) async {
     final ok = await PrintBluetoothThermal.writeBytes(data.sublist(i, end));
     if (!ok) {
       // stale link: reconnect and continue from this piece (twice at most)
-      if (retries >= 2) {
+      if (retries >= 3) {
         _btConnectedTo = null;
-        throw PrintError('The printer is not responding. Check that it is on, has paper and the cover is closed, then print again.');
+        try {
+          await PrintBluetoothThermal.disconnect;
+        } catch (_) {}
+        throw PrintError('The printer is not responding. Check that it is on, has paper and the cover is closed, '
+            'and that no other app or phone is connected to it (close the printer\'s own app), then print again.');
       }
       retries++;
+      await Future.delayed(Duration(milliseconds: 700 * retries));
       if (!await connect(fresh: true)) {
         _btConnectedTo = null;
         throw PrintError('Cannot reconnect to the Bluetooth printer. Switch it off and on, then print again.');

@@ -451,11 +451,15 @@ class _SettingsPageState extends State<SettingsPage> {
                     ('image', 'Image (prints Arabic, slower over Bluetooth)'),
                   ], (v) => setState(() => pc['escpos_mode'] = v)),
                   const SizedBox(height: 12),
-                  _dd<int>('Paper', (pc['paper_mm'] as num?)?.toInt() ?? 80, const [(80, '80mm (48 chars / 576 dots)'), (58, '58mm (32 chars / 384 dots)')],
+                  _dd<int>('Paper', (pc['paper_mm'] as num?)?.toInt() ?? 80, const [
+                    (104, '4 inch / 112mm (69 chars / 832 dots) - e.g. Bixolon SPP-R410'),
+                    (80, '80mm (48 chars / 576 dots)'),
+                    (58, '58mm (32 chars / 384 dots)'),
+                  ],
                       (v) => setState(() {
                             pc['paper_mm'] = v;
-                            pc['chars_per_line'] = v == 58 ? 32 : 48;
-                            pc['print_width_dots'] = v == 58 ? 384 : 576;
+                            pc['chars_per_line'] = v == 58 ? 32 : (v == 104 ? 69 : 48);
+                            pc['print_width_dots'] = v == 58 ? 384 : (v == 104 ? 832 : 576);
                           })),
                   SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -463,7 +467,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       onChanged: (v) => setState(() => pc['cut_paper'] = v),
                       title: const Text('Auto-cut after each shop / department')),
                   _dd<int>('Characters per line (text mode)', (pc['chars_per_line'] as num?)?.toInt() ?? 48, const [
-                    (32, '32 (58mm)'), (42, '42 (80mm, many printers)'), (48, '48 (80mm)'), (56, '56 (80mm, small font)'),
+                    (32, '32 (58mm)'), (42, '42 (80mm, many printers)'), (48, '48 (80mm)'), (56, '56 (80mm, small font)'), (69, '69 (4 inch)'),
                   ], (v) => setState(() => pc['chars_per_line'] = v)),
                   const Padding(
                       padding: EdgeInsets.only(top: 4),
