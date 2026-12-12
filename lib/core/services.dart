@@ -345,12 +345,12 @@ class Service {
         for (final ch in await chains(outletIds: others, from: since, includeCancelled: false)) {
           if (supplierOf(ch.root) == myOutlet && ch.state == stSent) {
             out.add(Activity('new:${ch.id}', 'new', 'New request from ${ch.outlet}',
-                '${ch.root.name}  ·  ${ch.lines.length} lines  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}', ch.root.id, ch.outlet, ch));
+                '${ch.root.name}  ·  ${ch.lines.length} products  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}', ch.root.id, ch.outlet, ch));
           }
         }
       }
     }
-    String req(Chain ch) => '${ch.root.name}  ·  ${ch.lines.length} lines  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}'
+    String req(Chain ch) => '${ch.root.name}  ·  ${ch.lines.length} products  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}'
         '${ch.note.isNotEmpty ? '\nNote: ${ch.note}' : ''}';
     for (final ch in chs) {
       final sup = supplierOf(ch.root);

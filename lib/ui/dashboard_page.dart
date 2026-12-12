@@ -184,8 +184,8 @@ class _DashboardPageState extends State<DashboardPage> {
                 decoration: BoxDecoration(color: col.$1, borderRadius: BorderRadius.circular(20)),
                 child: Text(label, style: TextStyle(fontSize: 12, color: col.$2, fontWeight: FontWeight.w600))),
             SizedBox(
-                width: 64,
-                child: Text(c == null ? '-' : '${c.lines.length} lines', textAlign: TextAlign.right, style: subStyle.copyWith(fontFeatures: tabular))),
+                width: 96,
+                child: Text(c == null ? '-' : '${c.lines.length} products', textAlign: TextAlign.right, style: subStyle.copyWith(fontFeatures: tabular))),
             if (c != null && c.late && label != 'Delivered')
               const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.schedule, size: 16, color: Brand.cta)),
           ]),
@@ -284,7 +284,7 @@ class _DashboardPageState extends State<DashboardPage> {
       _tile('Draft / Sent', '${pend.length}', pend.isEmpty ? '' : 'waiting store', _blue.$1, _blue.$2, () => _go('My requests')),
       _tile('To receive', '${way.length}', way.isEmpty ? '' : 'on the way', _amber.$1, _amber.$2, () => _go('Receiving')),
       if (app.cfg['flow'] == 'direct') _tile('Outlets asking you', '$asking', '', _grey.$1, _grey.$2, () => _go('Issue')),
-      _tile('Short lines (7 days)', '$shortLines', '', _red.$1, _red.$2, () => _go('My requests')),
+      _tile('Short products (7 days)', '$shortLines', '', _red.$1, _red.$2, () => _go('My requests')),
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
@@ -316,7 +316,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(c.name, style: const TextStyle(fontSize: 14)),
-                      Text('Required ${fmtDt(c.scheduledDate, time: false)} · ${c.lines.length} lines', style: subStyle),
+                      Text('Required ${fmtDt(c.scheduledDate, time: false)} · ${c.lines.length} products', style: subStyle),
                     ])),
                     statusChip(c.state, chainColor(c.state)),
                   ]),

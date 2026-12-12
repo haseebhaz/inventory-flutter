@@ -524,7 +524,7 @@ class _IssuePageState extends State<IssuePage> {
               dense: true,
               title: Text('${p.outlet}  ·  ${p.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
               subtitle: Text('Required ${fmtDt(p.scheduledDate, time: false)}  ·  ${p.tripNo == 1 ? '1st' : 'balance - trip ${p.tripNo}'}'
-                  '  ·  ${p.lineCount} lines${p.requestedBy.isNotEmpty ? '  ·  by ${p.requestedBy}' : ''}${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
+                  '  ·  ${p.lineCount} products${p.requestedBy.isNotEmpty ? '  ·  by ${p.requestedBy}' : ''}${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
               trailing: Wrap(spacing: 4, children: [
                 if (p.late && !p.entering) statusChip('LATE', Brand.orange),
                 if (p.entering) statusChip('Being entered in Odoo', Brand.grey) else statusChip(isNew ? 'NEW${p.sentAt != null ? ' ${fmtDt(p.sentAt)}' : ''}' : 'Accepted', isNew ? Brand.newBlue : const Color(0xFFE8EEF8)),
@@ -598,7 +598,7 @@ class _IssuePageState extends State<IssuePage> {
                       const SizedBox(width: 14),
                       const Icon(Icons.list, size: 16, color: Brand.muted),
                       const SizedBox(width: 4),
-                      Text('${p.lineCount} lines', style: subStyle),
+                      Text('${p.lineCount} products', style: subStyle),
                       if (p.requestedBy.isNotEmpty) ...[
                         const SizedBox(width: 14),
                         Expanded(child: Text(p.requestedBy, maxLines: 1, overflow: TextOverflow.ellipsis, style: subStyle)),
@@ -792,8 +792,8 @@ class _IssuePageState extends State<IssuePage> {
 
     final title = c.p == null ? '${c.outlet} · without request' : '${c.outlet} · ${c.p!.rootName.split('/').last} · trip ${c.p!.tripNo}';
     final sub = c.p == null
-        ? '$done/${rows.length} lines issued'
-        : 'Required ${fmtDt(c.p!.scheduledDate, time: false)} · $done/${rows.length} lines issued${c.p!.late ? ' · LATE' : ''}${c.isNew ? ' · NEW' : ''}';
+        ? '$done/${rows.length} products issued'
+        : 'Required ${fmtDt(c.p!.scheduledDate, time: false)} · $done/${rows.length} products issued${c.p!.late ? ' · LATE' : ''}${c.isNew ? ' · NEW' : ''}';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // header
       Container(

@@ -134,7 +134,7 @@ class _MyRequestsPageState extends State<MyRequestsPage> {
                       const SizedBox(height: 2),
                       Text('Required ${fmtDt(ch.scheduledDate, time: false)}'
                           '${ch.sentAt != null ? '  ·  sent ${fmtDt(ch.sentAt)}' : ''}'
-                          '  ·  ${ch.lines.length} lines'
+                          '  ·  ${ch.lines.length} products'
                           '${ch.requestedBy.isNotEmpty ? '  ·  by ${ch.requestedBy}' : ''}'
                           '${ch.deliveries.isNotEmpty ? '  ·  delivered ${fmtQty(deliv)}' : ''}'
                           '${short > 0 ? '  ·  short ${fmtQty(short)}' : ''}',

@@ -336,7 +336,7 @@ class _RequestPageState extends State<RequestPage> {
     }
     if (readonly) await newRequest(confirmDiscard: false);
     setState(() => lines = [for (final (p, q) in ls) ReqLine(p, q)]);
-    if (mounted) toast(context, 'Copied ${ls.length} lines from ${ch.name} - adjust and submit');
+    if (mounted) toast(context, 'Copied ${ls.length} products from ${ch.name} - adjust and submit');
   }
 
   Future<void> _loadFavourites([List<P>? only]) async {
