@@ -423,4 +423,120 @@ class StockService {
   Future<List<SRec>> transferLines(int pickingId) => c.searchRead('stock.move', [['picking_id', '=', pickingId]],
       ['product_id', 'product_uom_qty', 'quantity', 'product_uom', 'state'],
       order: 'id');
+
+  // ================================================================ Phase 2: numbers (read-only)
+  /// Locations counted for [scope] (the location / warehouse and everything under it).
+  Future<List<int>> scopeLocations(StockScope scope) async => (await _scopeLocations(scope)) ?? <int>[];
+
+  /// Current stock lines (stock.quant) in the scope: product, quantity, incoming date.
+  Future<List<SRec>> quantsIn(StockScope scope) async {
+    final locs = await scopeLocations(scope);
+    if (locs.isEmpty) return [];
+    final out = <SRec>[];
+    const page = 5000;
+    for (var off = 0;; off += page) {
+      final rows = await c.execute('stock.quant', 'search_read', [
+        [['location_id', 'in', locs]]
+      ], {
+        'fields': ['product_id', 'quantity', 'reserved_quantity', 'in_date', 'location_id'],
+        'offset': off,
+        'limit': page,
+      }) as List;
+      out.addAll(rows.map((r) => Map<String, dynamic>.from(r as Map)));
+      if (rows.length < page) break;
+    }
+    return out;
+  }
+
+  /// Name, code, category, unit and cost of these products (archived ones too).
+  Future<Map<int, SRec>> productInfo(Iterable<int> ids) async {
+    final list = ids.toSet().toList();
+    if (list.isEmpty) return {};
+    final out = <int, SRec>{};
+    for (var i = 0; i < list.length; i += 2000) {
+      final part = list.sublist(i, i + 2000 > list.length ? list.length : i + 2000);
+      final rows = await c.execute('product.product', 'read', [part], {
+        'fields': ['id', 'name', 'display_name', 'default_code', 'categ_id', 'uom_id', 'standard_price'],
+        'context': {'active_test': false},
+      }) as List;
+      for (final r in rows) {
+        final m = Map<String, dynamic>.from(r as Map);
+        out[m['id'] as int] = m;
+      }
+    }
+    return out;
+  }
+
+  /// Unit value per product from Odoo's stock valuation (what accounting sees): total value / total qty.
+  /// null when the user may not read valuation (then the product cost is used).
+  Future<Map<int, double>?> valuationUnitCost(Iterable<int> ids) async {
+    final list = ids.toSet().toList();
+    if (list.isEmpty) return {};
+    try {
+      final rows = await c.execute('stock.valuation.layer', 'read_group', [
+        [['product_id', 'in', list]],
+        ['product_id', 'value:sum', 'quantity:sum'],
+        ['product_id'],
+      ], {'lazy': false}) as List;
+      final out = <int, double>{};
+      for (final r in rows) {
+        final m = r as Map;
+        final pid = m2oId(m['product_id']);
+        final q = numOf(m['quantity']), v = numOf(m['value']);
+        if (pid != null && q.abs() > 0.0001) out[pid] = v / q;
+      }
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reordering rules (min / max) for locations in the scope.
+  Future<List<SRec>> orderpoints(StockScope scope) async {
+    final locs = await scopeLocations(scope);
+    if (locs.isEmpty) return [];
+    final f = await fieldsOf('stock.warehouse.orderpoint');
+    final want = ['product_id', 'location_id', 'product_min_qty', 'product_max_qty', 'qty_on_hand', 'qty_forecast', 'qty_to_order', 'product_uom']
+        .where(f.contains)
+        .toList();
+    try {
+      return await c.searchRead('stock.warehouse.orderpoint', [['location_id', 'in', locs]], want, order: 'product_id');
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Quantity that left the scope per product (done moves to anywhere outside it) in the last [days].
+  Future<Map<int, double>> outQty(StockScope scope, int days) async {
+    final locs = await scopeLocations(scope);
+    if (locs.isEmpty) return {};
+    final rows = await c.execute('stock.move', 'read_group', [
+      [
+        ['state', '=', 'done'],
+        ['location_id', 'in', locs],
+        ['location_dest_id', 'not in', locs],
+        ['date', '>=', dayStartUtc(DateTime.now().subtract(Duration(days: days)))],
+      ],
+      ['product_id', 'product_qty:sum'],
+      ['product_id'],
+    ], {'lazy': false}) as List;
+    return {
+      for (final r in rows)
+        if (m2oId((r as Map)['product_id']) != null) m2oId(r['product_id'])!: numOf(r['product_qty'])
+    };
+  }
+
+  /// Open receipts / transfers coming INTO the scope that are overdue.
+  Future<int> overdueIncoming(StockScope scope) async {
+    final locs = await scopeLocations(scope);
+    if (locs.isEmpty) return 0;
+    final n = await c.execute('stock.picking', 'search_count', [
+      [
+        ['state', 'in', ['draft', 'waiting', 'confirmed', 'assigned']],
+        ['location_dest_id', 'in', locs],
+        ['scheduled_date', '<', nowUtc()],
+      ]
+    ]) as num;
+    return n.toInt();
+  }
 }
