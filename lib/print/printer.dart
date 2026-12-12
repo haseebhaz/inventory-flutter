@@ -155,34 +155,27 @@ Future<void> sendBluetooth(String address, Uint8List data) async {
   }
 
   if (!await connect()) throw PrintError('Cannot connect to the Bluetooth printer. Is it on and paired?');
-  // small chunks, slower for long jobs: cheap Bluetooth printers have tiny buffers
-  final long = data.length > 4000;
-  final chunk = long ? 256 : 512;
-  final pause = Duration(milliseconds: long ? 45 : 20);
-  var i = 0, retries = 0;
-  while (i < data.length) {
-    final end = i + chunk > data.length ? data.length : i + chunk;
-    final ok = await PrintBluetoothThermal.writeBytes(data.sublist(i, end));
-    if (!ok) {
-      // stale link: reconnect and continue from this piece (twice at most)
-      if (retries >= 3) {
-        _btConnectedTo = null;
-        try {
-          await PrintBluetoothThermal.disconnect;
-        } catch (_) {}
-        throw PrintError('The printer is not responding. Check that it is on, has paper and the cover is closed, '
-            'and that no other app or phone is connected to it (close the printer\'s own app), then print again. '
-            'If it still fails: Settings > Printers > Thermal print method > Phone\'s print service.');
-      }
-      retries++;
-      await Future.delayed(Duration(milliseconds: 700 * retries));
-      if (!await connect(fresh: true)) {
-        _btConnectedTo = null;
-        throw PrintError('Cannot reconnect to the Bluetooth printer. Switch it off and on, then print again.');
-      }
-      continue;
+  // ONE write with a plain List<int>: the plugin (print_bluetooth_thermal, Android) only accepts a
+  // List<int> - a Uint8List arrives as byte[] and is refused (write returns false) - and it puts a
+  // line feed in front of EVERY write, so sending in pieces broke the ESC/POS data. It splits into
+  // 16 KB blocks itself; Bluetooth flow control paces the printer.
+  final bytes = List<int>.from(data);
+  for (var attempt = 0;; attempt++) {
+    if (await PrintBluetoothThermal.writeBytes(bytes)) return;
+    if (attempt >= 2) {
+      _btConnectedTo = null;
+      try {
+        await PrintBluetoothThermal.disconnect;
+      } catch (_) {}
+      throw PrintError('The printer is not responding. Check that it is on, has paper and the cover is closed, '
+          'and that no other app or phone is connected to it, then print again. '
+          'If it still fails: Settings > Printers > Thermal print method > Send to the printer\'s app.');
     }
-    i = end;
-    await Future.delayed(pause);
+    // stale link: reconnect and send again (the failed write printed nothing)
+    await Future.delayed(Duration(milliseconds: 700 * (attempt + 1)));
+    if (!await connect(fresh: true)) {
+      _btConnectedTo = null;
+      throw PrintError('Cannot reconnect to the Bluetooth printer. Switch it off and on, then print again.');
+    }
   }
 }
