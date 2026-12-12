@@ -42,6 +42,7 @@ void main() {
     final text = String.fromCharCodes(bytes.where((b) => b == 10 || (b >= 32 && b < 127)));
     expect(text.contains('Croissant Butter'), true);
     for (final line in text.split('\n')) {
+      if (RegExp(r'^\d+ -+>\|$').hasMatch(line)) continue; // width-check rulers are long on purpose
       expect(line.length <= 60, true, reason: line);
     }
     expect(thermalBlocks(r).length, 1);
