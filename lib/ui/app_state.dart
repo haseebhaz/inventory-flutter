@@ -22,6 +22,8 @@ class AppState extends ChangeNotifier {
 
   /// Set by the Issue page: open a request there (pop-up / bell).
   Future<void> Function(int pickingId)? openInIssue;
+  /// Switch to a page of the menu by its title (set by the shell; used by the Dashboard).
+  void Function(String title)? goTo;
 
   /// Bell + pop-ups.
   late final Notifier notifier = Notifier(() => service!, () => isStore, () => myOutlet);

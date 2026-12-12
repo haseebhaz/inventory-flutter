@@ -16,6 +16,7 @@ import 'my_requests_page.dart';
 import 'notifier.dart';
 import 'production_page.dart';
 import 'receive_page.dart';
+import 'dashboard_page.dart';
 import 'expired_page.dart';
 import 'reports_page.dart';
 import 'request_page.dart';
@@ -54,6 +55,7 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
+    app.goTo = _goTo;
     app.notifier.addListener(_onNotes);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) checkUpdates(context);
@@ -79,6 +81,11 @@ class _ShellState extends State<Shell> {
   }
 
   int _pageIndex(String title) => _pages().indexWhere((p) => p.title == title);
+
+  void _goTo(String title) {
+    final i = _pageIndex(title);
+    if (i >= 0 && mounted) setState(() => app.go(i));
+  }
 
   Future<void> _openNote(Note n) async {
     if (n.kind == 'new') {
@@ -213,6 +220,8 @@ class _ShellState extends State<Shell> {
     final store = app.isStore;
     GlobalKey k(String n) => _keys.putIfAbsent(n, () => GlobalKey());
     return [
+      // first page = start page: the work waiting for this user
+      PageDef('Dashboard', Icons.dashboard_outlined, () => DashboardPage(app, key: k('dash'))),
       PageDef('Request', Icons.add_box_outlined, () => RequestPage(app, key: k('req'))),
       PageDef('My requests', Icons.list_alt, () => MyRequestsPage(app, key: k('my'))),
       if (store) PageDef('Production', Icons.precision_manufacturing_outlined, () => ProductionPage(app, key: k('prod'))),
@@ -400,12 +409,13 @@ class _ShellState extends State<Shell> {
 
     // phone: app bar + bottom tabs (max 5; the rest in the menu). With the Stock section the first four
     // screens stay as they are and "Stock" is the fifth tab.
-    final stockAt = pages.indexWhere((p) => p.title == 'Stock');
-    final List<int> tabIdx;
-    if (stockAt >= 4) {
-      tabIdx = [0, 1, 2, 3, stockAt];
-    } else {
-      tabIdx = [for (var i = 0; i < pages.length && i < (pages.length <= 5 ? 5 : 4); i++) i];
+    // the five most used screens for this kind of user; the rest are in the ⋮ menu
+    final want = app.isStore
+        ? ['Dashboard', 'Request', 'Production', 'Issue', app.stockRights ? 'Stock' : 'My requests']
+        : ['Dashboard', 'Request', 'My requests', 'Receiving', app.stockRights ? 'Stock' : 'Issue'];
+    final List<int> tabIdx = [for (final w in want) pages.indexWhere((p) => p.title == w)].where((i) => i >= 0).toList();
+    for (var i = 0; i < pages.length && tabIdx.length < 5; i++) {
+      if (!tabIdx.contains(i)) tabIdx.add(i);
     }
     final bottom = [for (final i in tabIdx) pages[i]];
     final moreIdx = [for (var i = 0; i < pages.length; i++) if (!tabIdx.contains(i)) i];
