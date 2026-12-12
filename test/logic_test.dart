@@ -47,4 +47,23 @@ void main() {
     }
     expect(thermalBlocks(r).length, 1);
   });
+
+  test('4 inch production sheet: 6 shops in columns, every line fits 69 chars', () {
+    Src shop(int id, String name, double q) {
+      final l = Line(1, {'id': 1, 'name': 'Mutti Chor Laddu Special'}, 'C1', '', 'Mutti Chor Laddu Special', 'kg', 'Indian Sweets')..requested = q;
+      return Src(id, name, 'R$id', 'Accepted', '2026-12-13 00:00:00', [l]);
+    }
+
+    final ps = [
+      shop(1, 'CB Quisais', 3), shop(2, 'CB Sharjah', 4), shop(3, 'Manazir Store', 120), shop(4, 'Noud Store', 7),
+      shop(5, 'Town Store', 1250), shop(6, 'Yahar Store', 2),
+    ];
+    final r = productionSheet(ps, 'thermal_wide', '13-12-2026', 'carawan');
+    expect(r.sections.first.columns.length, 9); // product, uom, 6 shops, total
+    final text = String.fromCharCodes(escposText(r, chars: 69).where((b) => b == 10 || (b >= 32 && b < 127)));
+    for (final line in text.split('\n')) {
+      expect(line.length <= 69, true, reason: line);
+    }
+    expect(text.contains('Manaz'), true);
+  });
 }

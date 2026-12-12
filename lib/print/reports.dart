@@ -193,11 +193,13 @@ Report productionSheet(List<Src> ps, String fmt, String per, String company, [Se
       ];
       total = ['', 'Total', '', for (final s in shops.keys) _q(_sum(items.map((d) => d.byShop[s] ?? 0))),
         _q(_sum(items.map((d) => d.requested)))];
-    } else if (fmt == 'thermal_wide' && shops.length <= 5) {
-      // 4 inch roll (64+ characters): the A4 layout - one column per shop - with short shop names
+    } else if (fmt == 'thermal_wide' && shops.length <= 7) {
+      // 4 inch roll (64+ characters): the A4 layout - one column per shop - with short shop names;
+      // up to 5 shops 6 characters a column, 6-7 shops 5 characters (numbers up to 99999 still fit)
       final short = shortShopNames(shops.values.toList());
-      cols = [const Col('Product'), const Col('UoM', width: 4),
-        for (final n in shops.values) Col(short[n]!, right: true, width: 6), const Col('TOTAL', right: true, width: 6)];
+      final w = shops.length <= 5 ? 6 : 5;
+      cols = [const Col('Product'), Col('UoM', width: shops.length <= 5 ? 4 : 3),
+        for (final n in shops.values) Col(short[n]!, right: true, width: w), Col('TOTAL', right: true, width: w)];
       rows = [
         for (final d in items)
           RRow([_item(d.line), d.line.uom,
@@ -216,7 +218,7 @@ Report productionSheet(List<Src> ps, String fmt, String per, String company, [Se
       }
       total = ['Total qty', '', _q(_sum(items.map((d) => d.requested)))];
     }
-    final wide = fmt == 'thermal_wide' && shops.length <= 5;
+    final wide = fmt == 'thermal_wide' && shops.length <= 7;
     final short = wide ? shortShopNames(shops.values.toList()) : const <String, String>{};
     sections.add(Section('DEPARTMENT: $dept', cols, rows,
         total: total,
