@@ -434,10 +434,19 @@ class _SettingsPageState extends State<SettingsPage> {
                             '(driver "Generic / Text Only") and choose RAW.', style: TextStyle(color: Brand.muted, fontSize: 12))),
                   ],
                   if (prn.isAndroid) ...[
-                    _dd<String>('Thermal print method', str(pc['thermal_method']) == 'android_print' ? 'android_print' : 'bluetooth', const [
+                    _dd<String>('Thermal print method',
+                        ['android_print', 'share_app'].contains(str(pc['thermal_method'])) ? str(pc['thermal_method']) : 'bluetooth', const [
                       ('bluetooth', 'Bluetooth direct (ESC/POS, fastest)'),
-                      ('android_print', "Phone's print service (printer's own Android plugin, e.g. Bixolon / Mopria)"),
+                      ('share_app', "Send to the printer's app (e.g. Bixolon mPrint)"),
+                      ('android_print', "Phone's print service (printer's own Android plugin, e.g. Mopria)"),
                     ], (v) => setState(() => pc['thermal_method'] = v)),
+                    if (str(pc['thermal_method']) == 'share_app')
+                      const Padding(
+                          padding: EdgeInsets.only(top: 6, bottom: 6),
+                          child: Text(
+                              'The slip is made as a PDF at the paper width below and handed to the app you choose (mPrint), which prints it. '
+                              'Full-size text when Paper matches the printer.',
+                              style: TextStyle(color: Brand.muted, fontSize: 12))),
                     if (str(pc['thermal_method']) == 'android_print')
                       const Padding(
                           padding: EdgeInsets.only(top: 6, bottom: 6),

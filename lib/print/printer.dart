@@ -66,6 +66,12 @@ Future<void> printThermal(Report r, Map<String, dynamic> pc) async {
     await Printing.layoutPdf(onLayout: (_) async => pdf, name: r.title);
     return;
   }
+  if (isAndroid && method == 'share_app') {
+    // hand the roll PDF to the printer maker's app (e.g. Bixolon mPrint), which prints it
+    final mm = (pc['paper_mm'] as num?)?.toDouble() ?? 80;
+    await Printing.sharePdf(bytes: await pdfRoll(r, paperMm: mm), filename: '${r.title.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.pdf');
+    return;
+  }
   if (isAndroid && method == 'android_print') {
     // the phone's print service (printer maker's plugin): roll PDF at the paper width, full-size text
     final mm = (pc['paper_mm'] as num?)?.toDouble() ?? 80;
