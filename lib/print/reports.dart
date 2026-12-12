@@ -193,6 +193,18 @@ Report productionSheet(List<Src> ps, String fmt, String per, String company, [Se
       ];
       total = ['', 'Total', '', for (final s in shops.keys) _q(_sum(items.map((d) => d.byShop[s] ?? 0))),
         _q(_sum(items.map((d) => d.requested)))];
+    } else if (fmt == 'thermal_wide' && shops.length <= 5) {
+      // 4 inch roll (64+ characters): the A4 layout - one column per shop - with short shop names
+      final short = shortShopNames(shops.values.toList());
+      cols = [const Col('Product'), const Col('UoM', width: 4),
+        for (final n in shops.values) Col(short[n]!, right: true, width: 6), const Col('TOTAL', right: true, width: 6)];
+      rows = [
+        for (final d in items)
+          RRow([_item(d.line), d.line.uom,
+            for (final s in shops.keys) (d.byShop[s] ?? 0) > 0 ? _q(d.byShop[s]!) : '-', _q(d.requested)])
+      ];
+      total = ['Total', '', for (final s in shops.keys) _q(_sum(items.map((d) => d.byShop[s] ?? 0))),
+        _q(_sum(items.map((d) => d.requested)))];
     } else {
       cols = [const Col('Item'), const Col('UoM', width: 5), const Col('Total', right: true, width: 7)];
       rows = [];
@@ -204,8 +216,12 @@ Report productionSheet(List<Src> ps, String fmt, String per, String company, [Se
       }
       total = ['Total qty', '', _q(_sum(items.map((d) => d.requested)))];
     }
+    final wide = fmt == 'thermal_wide' && shops.length <= 5;
+    final short = wide ? shortShopNames(shops.values.toList()) : const <String, String>{};
     sections.add(Section('DEPARTMENT: $dept', cols, rows,
-        total: total, meta: [('Items', '${items.length}')], pageBreak: sections.isNotEmpty, cutAfter: true,
+        total: total,
+        meta: [('Items', '${items.length}'), if (wide) ('Shops', [for (final e in short.entries) '${e.value} = ${e.key}'].join('   '))],
+        pageBreak: sections.isNotEmpty, cutAfter: true,
         signatures: ['Prepared by', 'Production']));
   }
   return Report('PRODUCTION REQUEST SHEET',
@@ -528,4 +544,29 @@ Report expiredReport(String kind, List<ScrapLine> ls, String per, String company
           total: ['TOTAL', '', _q(_sum(byLoc[keys[i]]!.map((l) => l.qty))), if (cost) _money(_sum(byLoc[keys[i]]!.map((l) => l.value)))],
           pageBreak: i > 0, cutAfter: true)
   ], company: company);
+}
+
+
+/// Short column names for shops on a 4 inch roll (max 5 characters): "CB Quisais" -> "CB Qu",
+/// "Manazir Store" -> "Manaz", "Town Store" -> "Town". Unique: a number is added when two clash.
+Map<String, String> shortShopNames(List<String> names) {
+  final out = <String, String>{};
+  for (final n in names) {
+    final w = n.split(RegExp(r'\s+')).where((x) => x.isNotEmpty && x.toLowerCase() != 'store').toList();
+    String s;
+    if (w.isEmpty) {
+      s = n.length > 5 ? n.substring(0, 5) : n;
+    } else if (w.length == 1 || w.first.length >= 4) {
+      s = w.first.length > 5 ? w.first.substring(0, 5) : w.first;
+    } else {
+      final rest = 5 - w.first.length - 1;
+      s = '${w.first} ${w[1].length > rest ? w[1].substring(0, rest) : w[1]}';
+    }
+    var u = s;
+    for (var i = 2; out.containsValue(u); i++) {
+      u = '${s.length > 4 ? s.substring(0, 4) : s}$i';
+    }
+    out[n] = u;
+  }
+  return out;
 }

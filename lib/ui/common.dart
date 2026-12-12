@@ -351,7 +351,7 @@ Future<void> printDialog(BuildContext context, Report Function(String fmt) build
                     subtitle: Text(prn.isAndroid ? 'Bluetooth ${pc['bt_name'] ?? ''}' : '${pc['thermal_printer'] ?? ''}'),
                     onTap: () async {
                       Navigator.pop(c);
-                      await run(context, () => prn.printThermal(build('thermal'), pc), title: 'Print');
+                      await run(context, () => prn.printThermal(build(((pc['chars_per_line'] as num?)?.toInt() ?? 48) >= 64 ? 'thermal_wide' : 'thermal'), pc), title: 'Print');
                     }),
                 ListTile(
                     leading: const Icon(Icons.print),
@@ -415,7 +415,9 @@ Future<void> doneDialog(BuildContext context, String title, String text, Report 
                     onPressed: () => run(context, () => prn.printA4(build('a4'), pc), title: 'Print'),
                     child: const Text('🖨 A4')),
                 FilledButton(
-                    onPressed: () => run(context, () => prn.printThermal(build('thermal'), pc), title: 'Print'),
+                    onPressed: () => run(context,
+                        () => prn.printThermal(build(((pc['chars_per_line'] as num?)?.toInt() ?? 48) >= 64 ? 'thermal_wide' : 'thermal'), pc),
+                        title: 'Print'),
                     child: const Text('🖨 80mm')),
               ],
             ));
