@@ -66,6 +66,13 @@ Future<void> printThermal(Report r, Map<String, dynamic> pc) async {
     await Printing.layoutPdf(onLayout: (_) async => pdf, name: r.title);
     return;
   }
+  if (isAndroid && method == 'android_print') {
+    // the phone's print service (printer maker's plugin): roll PDF at the paper width, full-size text
+    final mm = (pc['paper_mm'] as num?)?.toDouble() ?? 80;
+    final pdf = await pdfRoll(r, paperMm: mm);
+    await Printing.layoutPdf(onLayout: (_) async => pdf, name: r.title);
+    return;
+  }
   if (isAndroid || method == 'bluetooth') {
     final addr = '${pc['bt_address'] ?? ''}';
     if (addr.isEmpty) throw PrintError('Choose the Bluetooth printer in Printer settings first.');
@@ -158,7 +165,8 @@ Future<void> sendBluetooth(String address, Uint8List data) async {
           await PrintBluetoothThermal.disconnect;
         } catch (_) {}
         throw PrintError('The printer is not responding. Check that it is on, has paper and the cover is closed, '
-            'and that no other app or phone is connected to it (close the printer\'s own app), then print again.');
+            'and that no other app or phone is connected to it (close the printer\'s own app), then print again. '
+            'If it still fails: Settings > Printers > Thermal print method > Phone\'s print service.');
       }
       retries++;
       await Future.delayed(Duration(milliseconds: 700 * retries));

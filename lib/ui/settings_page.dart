@@ -434,6 +434,18 @@ class _SettingsPageState extends State<SettingsPage> {
                             '(driver "Generic / Text Only") and choose RAW.', style: TextStyle(color: Brand.muted, fontSize: 12))),
                   ],
                   if (prn.isAndroid) ...[
+                    _dd<String>('Thermal print method', str(pc['thermal_method']) == 'android_print' ? 'android_print' : 'bluetooth', const [
+                      ('bluetooth', 'Bluetooth direct (ESC/POS, fastest)'),
+                      ('android_print', "Phone's print service (printer's own Android plugin, e.g. Bixolon / Mopria)"),
+                    ], (v) => setState(() => pc['thermal_method'] = v)),
+                    if (str(pc['thermal_method']) == 'android_print')
+                      const Padding(
+                          padding: EdgeInsets.only(top: 6, bottom: 6),
+                          child: Text(
+                              'The slip is made at the paper width below and goes to Android\'s print screen: choose the printer there. '
+                              'Install the printer maker\'s print service from Play Store (Bixolon: "BIXOLON Print Service").',
+                              style: TextStyle(color: Brand.muted, fontSize: 12))),
+                    const SizedBox(height: 12),
                     _dd<String>('Bluetooth thermal printer', str(pc['bt_address']), [for (final (n, a) in bt) (a, '$n  ($a)')], (v) {
                       setState(() {
                         pc['bt_address'] = v ?? '';
