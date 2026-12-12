@@ -11,6 +11,7 @@ import '../platform/platform.dart' as plat;
 import 'app_state.dart';
 import 'common.dart';
 import 'stock_export.dart';
+import 'stock_numbers.dart';
 import 'theme.dart';
 
 final _money = NumberFormat('#,##0.00');
@@ -214,9 +215,11 @@ class StockHomePage extends StatefulWidget {
 }
 
 class _StockHomePageState extends State<StockHomePage> with SingleTickerProviderStateMixin {
-  static const titles = ['Products', 'Stock overview', 'Stock ledger', 'Receipts & transfers'];
+  // Phase 2 tabs (Dashboard, Valuation, Aging, Reordering) show only the user's own stock
+  static const titles = ['Dashboard', 'Products', 'Stock overview', 'Stock ledger', 'Receipts & transfers', 'Valuation', 'Aging', 'Reordering'];
   late final TabController tabs = TabController(length: titles.length, vsync: this)..addListener(_changed);
   final Set<int> _opened = {0};
+  late final StockNumbers numbers = StockNumbers(widget.app);
 
   void _changed() {
     if (!tabs.indexIsChanging && mounted) setState(() => _opened.add(tabs.index));
@@ -225,14 +228,21 @@ class _StockHomePageState extends State<StockHomePage> with SingleTickerProvider
   @override
   void dispose() {
     tabs.dispose();
+    numbers.dispose();
     super.dispose();
   }
 
+  void _goTab(int k) => tabs.animateTo(const [5, 6, 7][k - 1]);
+
   Widget _page(int i) => switch (i) {
-        0 => StockProductsPage(widget.app),
-        1 => StockOverviewPage(widget.app),
-        2 => StockLedgerPage(widget.app),
-        _ => StockTransfersPage(widget.app),
+        0 => StockDashboardPage(numbers, _goTab),
+        1 => StockProductsPage(widget.app),
+        2 => StockOverviewPage(widget.app),
+        3 => StockLedgerPage(widget.app),
+        4 => StockTransfersPage(widget.app),
+        5 => StockValuationPage(numbers),
+        6 => StockAgingPage(numbers),
+        _ => StockReorderPage(numbers),
       };
 
   @override
