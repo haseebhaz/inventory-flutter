@@ -378,6 +378,12 @@ class _SettingsPageState extends State<SettingsPage> {
                   TextField(controller: company, decoration: const InputDecoration(labelText: 'Company name on prints')),
                   const SizedBox(height: 12),
                   TextField(controller: cutoff, decoration: const InputDecoration(labelText: 'Request cut-off time (HH:MM)')),
+                  SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Allow urgent same-day requests'),
+                      subtitle: const Text('Outlets may send an URGENT request for today; the store is alerted. Off: tomorrow or later only.'),
+                      value: c['allow_urgent'] != false,
+                      onChanged: (v) => setState(() => c['allow_urgent'] = v)),
                   const SizedBox(height: 12),
                   TextField(
                       controller: shortNames,

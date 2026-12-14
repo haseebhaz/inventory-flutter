@@ -58,7 +58,7 @@ const pickFields = ['id', 'name', 'origin', 'state', 'scheduled_date', 'date_don
 /// Settings every device must share (kept once in Odoo); the rest stays per device.
 const sharedKeys = ['flow', 'picking_type_id', 'store_location_id', 'transit_location_id', 'outlets', 'department_level',
   'product_filter_label', 'product_filter_field', 'company_name', 'cutoff_time', 'vehicle_runs',
-  'scrap_location_ids', 'scrap_sources', 'odoo_quiet_minutes', 'shop_short_names'];
+  'scrap_location_ids', 'scrap_sources', 'odoo_quiet_minutes', 'shop_short_names', 'allow_urgent'];
 const sharedFileName = 'carawan_inventory_settings.json';
 
 /// One expired / scrapped quantity (a done move into the scrap location).
@@ -91,6 +91,11 @@ class PendingRequestExists extends AppError {
 }
 
 typedef Rec = Map<String, dynamic>;
+
+/// Urgent same-day request from an outlet: "|URGENT" after the base of the origin.
+const urgentMark = '|URGENT';
+bool isUrgentOrigin(dynamic origin) => str(origin).contains(urgentMark);
+bool allowUrgent(Config cfg) => cfg['allow_urgent'] != false;
 
 final _sentRe = RegExp(r'\|SENT@(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)');
 final _issRe = RegExp(r'\|ISSUED@(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)');
@@ -205,6 +210,8 @@ class Picking {
   /// Direct flow: issued by the store, waiting for the shop to accept.
   String? get issuedAt => issuedAtOf(raw['origin']);
   bool get awaitingShop => issuedAt != null && openStates.contains(state);
+  /// outlet's urgent request for the same day
+  bool get urgent => isUrgentOrigin(raw['origin']);
   /// made in Odoo and changed in the last 30 minutes: the shop may still be adding products
   bool get entering => odooEntering(raw);
 }
@@ -226,6 +233,7 @@ class Chain {
   String get scheduledDate => root.scheduledDate;
   String get note => root.note;
   String? get sentAt => splitSent(root.origin).$2;
+  bool get urgent => root.urgent;
   String? get dateDone => deliveries.isEmpty ? null : deliveries.last.dateDone;
   String get requestedBy => root.requestedBy;
 }
@@ -345,7 +353,7 @@ class Service {
       if (others.isNotEmpty) {
         for (final ch in await chains(outletIds: others, from: since, includeCancelled: false)) {
           if (supplierOf(ch.root) == myOutlet && ch.state == stSent) {
-            out.add(Activity('new:${ch.id}', 'new', 'New request from ${ch.outlet}',
+            out.add(Activity('new:${ch.id}', 'new', '${ch.urgent ? 'URGENT for today' : 'New request'} from ${ch.outlet}',
                 '${ch.root.name}  ·  ${ch.lines.length} products  ·  required ${fmtDt(ch.root.scheduledDate, time: false)}', ch.root.id, ch.outlet, ch));
           }
         }
@@ -358,7 +366,7 @@ class Service {
       if (store && sup != null) continue; // outlet to outlet: not the main store's business
       if (store) {
         if (ch.state == stSent) {
-          out.add(Activity('new:${ch.id}', 'new', 'New request - ${ch.outlet}', req(ch), ch.root.id, ch.outlet, ch));
+          out.add(Activity('new:${ch.id}', 'new', '${ch.urgent ? 'URGENT for today' : 'New request'} - ${ch.outlet}', req(ch), ch.root.id, ch.outlet, ch));
         }
         if (direct) {
           for (final p in ch.members.where((p) => p.state == 'done' && p.issuedAt != null)) {
@@ -775,17 +783,19 @@ class Service {
       ['create_date', '>=', toOdoo(DateTime.now().subtract(const Duration(days: 30)))],
       ..._outletDom(outletId),
       ..._sourceDom(from),
-    ], ['id', 'name', 'origin', 'scheduled_date'], order: 'id desc', limit: 1);
-    return res.isEmpty ? null : res.first;
+    ], ['id', 'name', 'origin', 'scheduled_date'], order: 'id desc', limit: 10);
+    // an urgent same-day request never blocks the normal one (and the other way round)
+    final normal = res.where((r) => !isUrgentOrigin(r['origin']));
+    return normal.isEmpty ? null : normal.first;
   }
 
   /// Refused while the shop has another pending request (unless allowPending: store's own issue).
   Future<int> createRequest(int outletId, String scheduledUtc, String note, List<(Rec, double)> lines,
-      {required bool submit, bool allowPending = false, int? from}) async {
+      {required bool submit, bool allowPending = false, int? from, bool urgent = false}) async {
     checkSetup();
     _checkLines(lines);
     if (from != null && (!direct || from == outletId)) throw AppError('Choose another outlet to request from.');
-    if (!allowPending) {
+    if (!allowPending && !urgent) {
       final pend = await pendingRequest(outletId, from: from);
       if (pend != null) throw PendingRequestExists(pend);
     }
@@ -798,7 +808,7 @@ class Service {
       'picking_type_id': ptype,
       'location_id': src,
       'location_dest_id': dest,
-      'origin': '$reqPrefix$outletId/${outletName(outletId)}${submit ? '|SENT@${nowUtc()}' : ''}',
+      'origin': '$reqPrefix$outletId/${outletName(outletId)}${urgent ? urgentMark : ''}${submit ? '|SENT@${nowUtc()}' : ''}',
       'scheduled_date': scheduledUtc,
       'note': note.isEmpty ? false : note,
       'move_ids': [for (final (p, q) in lines) [0, 0, _moveVals(p, q, src, dest)]],
@@ -806,7 +816,7 @@ class Service {
   }
 
   Future<void> updateDraftRequest(int pickingId, String scheduledUtc, String note, List<(Rec, double)> lines,
-      {required bool submit}) async {
+      {required bool submit, bool? urgent}) async {
     _checkLines(lines);
     final pk = (await c.read('stock.picking', [pickingId], ['state', 'move_ids', 'origin', 'location_id', 'location_dest_id'])).first;
     if (pk['state'] != 'draft') {
@@ -819,11 +829,12 @@ class Service {
       for (final (p, q) in lines) [0, 0, _moveVals(p, q, src, dest)],
     ];
     final base = splitSent(pk['origin']).$1;
+    final keepUrgent = urgent ?? isUrgentOrigin(pk['origin']);
     await c.write('stock.picking', [pickingId], {
       'scheduled_date': scheduledUtc,
       'note': note.isEmpty ? false : note,
       'move_ids': cmds,
-      'origin': base + (submit ? '|SENT@${nowUtc()}' : ''),
+      'origin': base + (keepUrgent ? urgentMark : '') + (submit ? '|SENT@${nowUtc()}' : ''),
     });
   }
 
@@ -1014,7 +1025,7 @@ class Service {
     for (final p in res) {
       p.sentAt = splitSent(p.origin).$2;
       p.sent = p.sentAt != null || p.state != 'draft' || (!p.origin.startsWith(reqPrefix) && !p.entering);
-      p.late = p.tripNo == 1 && !p.note.contains(noRequestNote) && isLate(cfg, p.sentAt ?? p.raw['create_date'], p.scheduledDate);
+      p.late = p.tripNo == 1 && !p.urgent && !p.note.contains(noRequestNote) && isLate(cfg, p.sentAt ?? p.raw['create_date'], p.scheduledDate);
     }
     return res;
   }
@@ -1116,7 +1127,7 @@ class Service {
       state = lines.values.any((c) => c.short > 0) ? 'Closed short' : 'Delivered';
     }
     final oid = outletOf(root);
-    final late = !root.note.contains(noRequestNote) &&
+    final late = !root.urgent && !root.note.contains(noRequestNote) &&
         isLate(cfg, splitSent(root.origin).$2 ?? root.raw['create_date'], root.scheduledDate);
     return Chain(root, mem, deliveries, open, state, lines.values.toList(), late, oid, outletName(oid));
   }

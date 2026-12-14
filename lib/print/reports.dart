@@ -56,12 +56,14 @@ class Src {
   final String from;
   /// the shop's special message on the request
   final String note;
+  /// outlet's urgent same-day request
+  final bool urgent;
   Src(this.outletId, this.outlet, this.name, this.state, this.scheduledDate, this.lines,
-      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run, this.requestedBy = '', this.from = '', this.note = ''});
+      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run, this.requestedBy = '', this.from = '', this.note = '', this.urgent = false});
   factory Src.p(Picking p, {String from = ''}) => Src(p.outletId, p.outlet, p.name, stateLabel[p.state] ?? p.state, p.scheduledDate, p.lines,
-      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run, requestedBy: p.requestedBy, from: from, note: p.note);
+      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run, requestedBy: p.requestedBy, from: from, note: p.note, urgent: p.urgent);
   factory Src.c(Chain c, {String from = ''}) =>
-      Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '', requestedBy: c.requestedBy, from: from, note: c.note);
+      Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '', requestedBy: c.requestedBy, from: from, note: c.note, urgent: c.urgent);
 }
 
 const reportTypes = {
@@ -268,7 +270,8 @@ Report pickingList(List<Src> ps, String fmt, String per, String company, [Set<St
       }
     }
     sections.add(Section('SHOP: ${reqs.first.outlet}', cols, rows,
-        meta: [('Requests', reqs.map((p) => p.name).join(', ')), ('Required', requiredPeriod(reqs)), ('Items', '${agg.length}'),
+        meta: [if (reqs.any((p) => p.urgent)) ('URGENT', 'for today: ${reqs.where((p) => p.urgent).map((p) => p.name).join(', ')}'),
+          ('Requests', reqs.map((p) => p.name).join(', ')), ('Required', requiredPeriod(reqs)), ('Items', '${agg.length}'),
           if (reqs.any((p) => p.note.isNotEmpty)) ('NOTE', reqs.map((p) => p.note).where((n) => n.isNotEmpty).toSet().join(' / '))],
         pageBreak: sections.isNotEmpty, cutAfter: true, signatures: ['Picked by', 'Checked by']));
   }

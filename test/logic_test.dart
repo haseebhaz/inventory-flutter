@@ -6,6 +6,14 @@ import 'package:inventory/print/render.dart';
 import 'package:inventory/print/reports.dart';
 
 void main() {
+  test('urgent mark: kept apart from the base and the sent time', () {
+    const o = 'SR/12/Manazir Store|URGENT|SENT@2026-12-14 09:30:00';
+    expect(isUrgentOrigin(o), true);
+    expect(isUrgentOrigin('SR/12/Manazir Store|SENT@2026-12-14 09:30:00'), false);
+    expect(splitSent(o).$1, 'SR/12/Manazir Store');
+    expect(splitSent(o).$2, '2026-12-14 09:30:00');
+    expect(parseOrigin(o).$1, 12);
+  });
   test('origin markers match the Windows app', () {
     expect(parseOrigin('SR/12/Shop A'), (12, 'Shop A', null));
     expect(parseOrigin('SR/12/Shop A|SENT@2026-11-29 16:05:00'), (12, 'Shop A', null));

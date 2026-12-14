@@ -23,7 +23,7 @@ class _DashboardPageState extends State<DashboardPage> {
   bool loading = false;
   String? error;
   // store
-  List<Chain> chs = [], week = [];
+  List<Chain> chs = [], week = [], urgent = [];
   // outlet
   List<Chain> mine = [];
   int asking = 0;
@@ -51,7 +51,12 @@ class _DashboardPageState extends State<DashboardPage> {
         final r = await Future.wait([
           s.chains(outletIds: outs, from: day, to: day, includeCancelled: false),
           s.chains(outletIds: outs, from: day.subtract(const Duration(days: 6)), to: day, includeCancelled: false),
+          // urgent same-day requests (required today or earlier, still to accept / issue)
+          s.chains(outletIds: outs, from: DateTime.now().subtract(const Duration(days: 3)), to: DateTime.now(), includeCancelled: false),
         ]);
+        urgent = r[2]
+            .where((c) => s.supplierOf(c.root) == null && c.urgent && (c.state == stSent || c.state == stToDo || c.state == 'Partly delivered'))
+            .toList();
         chs = r[0].where((c) => s.supplierOf(c.root) == null).toList();
         week = r[1].where((c) => s.supplierOf(c.root) == null).toList();
       } else {
@@ -144,6 +149,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final saved = toIssue.where((c) => c.lines.any((l) => l.saved > 0)).length;
     final qty = toIssue.fold<double>(0, (a, c) => a + c.lines.fold<double>(0, (b, l) => b + (l.requested - l.issued).clamp(0, double.infinity)));
     final tiles = [
+      if (urgent.isNotEmpty) _tile('URGENT - today', '${urgent.length}', _names(urgent), _red.$1, _red.$2, () => _go('Issue')),
       _tile('NEW - to accept', '${newR.length}', _names(newR), _blue.$1, _blue.$2, () => _go('Issue')),
       _tile('Accepted - to issue', '${toIssue.length}', '${fmtQty(qty)} qty${saved > 0 ? ' · $saved saved' : ''}', _amber.$1, _amber.$2, () => _go('Issue')),
       _tile('LATE', '${late.length}', _names(late), _red.$1, _red.$2, () => _go('Issue')),
@@ -202,6 +208,23 @@ class _DashboardPageState extends State<DashboardPage> {
         PillChip('', icon: Icons.refresh, onTap: load),
       ]),
       const SizedBox(height: 10),
+      for (final u in urgent)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Material(
+            color: const Color(0xFFFCEBEB),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: const BorderSide(color: Color(0xFFF09595))),
+            child: ListTile(
+              dense: true,
+              leading: const Icon(Icons.bolt, color: Color(0xFFA32D2D)),
+              title: Text('URGENT for today: ${u.outlet} · ${u.name} · ${u.lines.length} products',
+                  style: const TextStyle(color: Color(0xFFA32D2D), fontWeight: FontWeight.w600)),
+              subtitle: u.note.isEmpty ? null : Text(u.note, style: const TextStyle(color: Color(0xFF791F1F))),
+              trailing: const Text('Open', style: TextStyle(color: Color(0xFFA32D2D), decoration: TextDecoration.underline)),
+              onTap: () => _openIssue(u.root.id),
+            ),
+          ),
+        ),
       _grid(tiles),
       LayoutBuilder(builder: (c, k) {
         final shops = _section('Shops for ${fmtDate(day)}', Column(children: shopRows));

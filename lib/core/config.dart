@@ -35,6 +35,7 @@ Map<String, dynamic> defaults() => {
       'product_filter_field': '',
       'company_name': '',
       'cutoff_time': '21:00',
+      'allow_urgent': true, // outlets may send an URGENT request for today
       'vehicle_runs': 3,
       'text_scale': 1.0,
       'print': {

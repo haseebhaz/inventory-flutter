@@ -70,6 +70,92 @@ class _RequestPageState extends State<RequestPage> {
   double scanQty = 1;
   final _scanQtyCtl = TextEditingController(text: '1'); // kept: typed text survives screen refreshes
   int? editingId;
+  /// required date of the request opened for editing, and whether it is an urgent one
+  DateTime? _origDate;
+  bool _editingUrgent = false;
+  DateTime get _today => dateOnly(DateTime.now());
+  /// outlet's urgent same-day request (a new one, or an urgent one being edited)
+  bool get _isUrgent => !app.isStore && dateOnly(reqDate) == _today && (editingId == null || _editingUrgent);
+
+  /// Required date picked: today means an urgent request (outlets), as a separate request.
+  Future<void> _setDate(DateTime d) async {
+    d = dateOnly(d);
+    if (app.isStore || d != _today) {
+      setState(() => reqDate = d);
+      return;
+    }
+    if (!allowUrgent(app.cfg)) {
+      await message(context, 'Request', 'Required date must be tomorrow or later.');
+      return;
+    }
+    if (editingId != null && !_editingUrgent && _origDate != _today) {
+      final ok = await confirm(context, 'Urgent request for today',
+          'Start a separate URGENT request for today?\n\nYour pending request stays as it is for ${fmtDate(_origDate ?? reqDate)}.');
+      if (ok) _newUrgent();
+      return;
+    }
+    setState(() => reqDate = d);
+  }
+
+  /// Empty urgent request for today (does not open the pending normal request).
+  void _newUrgent() {
+    setState(() {
+      editingId = null;
+      _origDate = null;
+      _editingUrgent = false;
+      lines = [];
+      note.clear();
+      reqDate = _today;
+      selLine = null;
+    });
+    _setMode(false, 'URGENT request for today');
+  }
+
+  Widget _urgentBanner() => !_isUrgent
+      ? const SizedBox.shrink()
+      : Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(color: const Color(0xFFFCEBEB), borderRadius: BorderRadius.circular(8)),
+          child: const Text('⚡ Urgent – for today. The store is alerted when you send it.',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFFA32D2D), fontWeight: FontWeight.w600)),
+        );
+
+  /// Confirm an urgent request; the optional reason goes into the note. false = not sent.
+  Future<bool> _confirmUrgent() async {
+    final reason = TextEditingController();
+    final ans = await showDialog<String>(
+        context: context,
+        builder: (c) => AlertDialog(
+              title: const Row(children: [Icon(Icons.bolt, color: Color(0xFFA32D2D)), SizedBox(width: 6), Text('Urgent request for today?')]),
+              content: SizedBox(
+                width: 380,
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Normal requests are for tomorrow (order before ${str(app.cfg['cutoff_time'])}). '
+                      'Use urgent only when products are needed today.', style: const TextStyle(fontSize: 13, color: Brand.muted)),
+                  const SizedBox(height: 10),
+                  TextField(controller: reason, decoration: const InputDecoration(labelText: 'Reason (optional)', hintText: 'Ran out of aprons')),
+                ]),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(c, 'tomorrow'), child: const Text('Change to tomorrow')),
+                FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE8344E)),
+                    onPressed: () => Navigator.pop(c, 'send'),
+                    child: const Text('Send urgent')),
+              ],
+            ));
+    final r = reason.text.trim();
+    reason.dispose();
+    if (ans == 'tomorrow') {
+      setState(() => reqDate = cutoffInfo(app.cfg).$1);
+      return false;
+    }
+    if (ans != 'send') return false;
+    if (r.isNotEmpty && !note.text.contains(r)) note.text = note.text.trim().isEmpty ? r : '$r / ${note.text.trim()}';
+    return true;
+  }
   bool readonly = false;
   String status = 'New request';
   List<ReqLine> lines = [];
@@ -274,6 +360,8 @@ class _RequestPageState extends State<RequestPage> {
         !await confirm(context, 'New request', 'Discard the lines on screen?')) return;
     setState(() {
       editingId = null;
+      _origDate = null;
+      _editingUrgent = false;
       lines = [];
       note.clear();
       reqDate = cutoffInfo(app.cfg).$1;
@@ -308,6 +396,8 @@ class _RequestPageState extends State<RequestPage> {
       final d = utcToLocal(ch.scheduledDate);
       if (d != null) reqDate = dateOnly(d);
       editingId = draft ? ch.id : null;
+      _origDate = d == null ? null : dateOnly(d);
+      _editingUrgent = ch.urgent;
       fromOutlet = s.supplierOf(ch.root);
       if (app.isStore && ch.outletId != null) outlet = ch.outletId;
       selLine = null;
@@ -376,23 +466,37 @@ class _RequestPageState extends State<RequestPage> {
       toast(context, 'Enter a quantity for at least one item.');
       return;
     }
-    final today = dateOnly(DateTime.now());
-    if (!app.isStore && !reqDate.isAfter(today)) {
-      await message(context, 'Request', 'Required date must be tomorrow or later.');
-      return;
+    final today = _today;
+    final urgent = _isUrgent;
+    if (!app.isStore) {
+      // a request already dated today (e.g. made yesterday for today) can still be changed
+      final keepsOwnDate = editingId != null && _origDate == dateOnly(reqDate);
+      if (dateOnly(reqDate).isBefore(today) && !keepsOwnDate) {
+        await message(context, 'Request', 'Required date must be tomorrow or later.');
+        return;
+      }
+      if (dateOnly(reqDate) == today && !urgent && !keepsOwnDate) {
+        await message(context, 'Request', 'Required date must be tomorrow or later.');
+        return;
+      }
+      if (urgent && !allowUrgent(app.cfg)) {
+        await message(context, 'Request', 'Urgent same-day requests are switched off in Settings. Choose tomorrow or later, or call the store.');
+        return;
+      }
     }
+    if (submit && urgent && !await _confirmUrgent()) return;
     final (earliest, _) = cutoffInfo(app.cfg);
-    final late = reqDate.isBefore(earliest);
+    final late = !urgent && reqDate.isBefore(earliest);
     if (submit && !await _review(ls, late)) return;
     int? pid;
     Rec? pend;
     final ok = await run(context, () async {
       if (editingId != null) {
-        await s.updateDraftRequest(editingId!, _schedUtc, note.text.trim(), ls, submit: submit);
+        await s.updateDraftRequest(editingId!, _schedUtc, note.text.trim(), ls, submit: submit, urgent: app.isStore ? null : urgent);
         pid = editingId;
       } else {
         try {
-          pid = await s.createRequest(outlet!, _schedUtc, note.text.trim(), ls, submit: submit, from: fromOutlet);
+          pid = await s.createRequest(outlet!, _schedUtc, note.text.trim(), ls, submit: submit, from: fromOutlet, urgent: urgent);
         } on PendingRequestExists catch (e) {
           pend = e.pending;
         }
@@ -407,10 +511,15 @@ class _RequestPageState extends State<RequestPage> {
     final p = await s.request(pid!);
     if (!mounted) return;
     if (submit) {
-      await message(context, 'Request', 'Request ${p?.name} sent to the store.\n\nYou can still open it and change it until the store accepts it.');
+      await message(context, 'Request',
+          '${urgent ? 'URGENT request' : 'Request'} ${p?.name} sent to the store.\n\nYou can still open it and change it until the store accepts it.');
       await newRequest(confirmDiscard: false);
     } else {
-      setState(() => editingId = pid);
+      setState(() {
+        editingId = pid;
+        _origDate = dateOnly(reqDate);
+        _editingUrgent = urgent;
+      });
       _setMode(false, 'Draft ${p?.name} (not yet sent to store)');
     }
   }
@@ -816,9 +925,10 @@ class _RequestPageState extends State<RequestPage> {
           Expanded(
               child: readonly
                   ? InputDecorator(decoration: const InputDecoration(labelText: 'Required date'), child: Text(fmtDate(reqDate)))
-                  : DateField('Required date', reqDate, (d) => setState(() => reqDate = d))),
+                  : DateField('Required date', reqDate, (d) => _setDate(d))),
         ]),
         Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text(_cutoffText, style: TextStyle(fontSize: 12, color: cutoffInfo(app.cfg).$2 ? Brand.red : Brand.muted))),
+        _urgentBanner(),
         if (_o2o) Padding(padding: const EdgeInsets.only(bottom: 6), child: Align(alignment: Alignment.centerLeft, child: _fromChip())),
         TextField(
             controller: note,
@@ -862,7 +972,7 @@ class _RequestPageState extends State<RequestPage> {
           OutlinedButton(onPressed: _removeSelected, child: const Text('Remove line')),
           OutlinedButton(onPressed: () => setState(() => lines.removeWhere((l) => l.qty == 0)), child: const Text('Clear 0-qty')),
           OutlinedButton(onPressed: readonly ? null : () => _save(false), child: const Text('Save draft')),
-          FilledButton(style: ctaStyle(), onPressed: readonly ? null : () => _save(true), child: const Text('Submit to store')),
+          FilledButton(style: ctaStyle(), onPressed: readonly ? null : () => _save(true), child: Text(_isUrgent ? 'Submit urgent' : 'Submit to store')),
         ]),
       ]),
     );
@@ -921,10 +1031,11 @@ class _RequestPageState extends State<RequestPage> {
           Wrap(spacing: 6, runSpacing: 6, children: [
             _shopChip(),
             _fromChip(),
-            readonly ? PillChip(fmtDate(reqDate), icon: Icons.calendar_today) : DateChip(reqDate, (d) => setState(() => reqDate = d)),
+            readonly ? PillChip(fmtDate(reqDate), icon: Icons.calendar_today) : DateChip(reqDate, (d) => _setDate(d)),
           ]),
           const SizedBox(height: 4),
           Text(_cutoffText, style: TextStyle(fontSize: 12, color: cutoffInfo(app.cfg).$2 ? Brand.cta : Brand.muted)),
+          _urgentBanner(),
           if (status != 'New request')
             Padding(padding: const EdgeInsets.only(top: 2), child: Text(status, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Brand.blueDark))),
         ]),
@@ -1143,7 +1254,7 @@ class _RequestPageState extends State<RequestPage> {
                     await _save(true);
                     if (lines.isEmpty && rc.mounted) Navigator.of(rc).maybePop();
                   },
-            child: const Text('Submit')),
+            child: Text(_isUrgent ? 'Submit urgent' : 'Submit')),
       ]),
     ]);
   }

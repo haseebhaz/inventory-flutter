@@ -126,6 +126,9 @@ class _IssuePageState extends State<IssuePage> {
     // Odoo drafts still being typed are listed (grey) but cannot be opened / accepted yet.
     final list = r.where((p) => (p.state != 'draft' || p.sent || p.entering) && !p.awaitingShop).toList()
       ..sort((a, b) {
+        // urgent same-day requests first
+        final u = (a.urgent ? 0 : 1).compareTo(b.urgent ? 0 : 1);
+        if (u != 0) return u;
         final x = (a.state == 'draft' ? 0 : 1).compareTo(b.state == 'draft' ? 0 : 1);
         if (x != 0) return x;
         final y = a.scheduledDate.compareTo(b.scheduledDate);
@@ -526,6 +529,7 @@ class _IssuePageState extends State<IssuePage> {
               subtitle: Text('Required ${fmtDt(p.scheduledDate, time: false)}  ·  ${p.tripNo == 1 ? '1st' : 'balance - trip ${p.tripNo}'}'
                   '  ·  ${p.lineCount} products${p.requestedBy.isNotEmpty ? '  ·  by ${p.requestedBy}' : ''}${p.note.isNotEmpty ? '  ·  ${p.note}' : ''}'),
               trailing: Wrap(spacing: 4, children: [
+                if (p.urgent) statusChip('URGENT · today', const Color(0xFFF7C1C1)),
                 if (p.late && !p.entering) statusChip('LATE', Brand.orange),
                 if (p.entering) statusChip('Being entered in Odoo', Brand.grey) else statusChip(isNew ? 'NEW${p.sentAt != null ? ' ${fmtDt(p.sentAt)}' : ''}' : 'Accepted', isNew ? Brand.newBlue : const Color(0xFFE8EEF8)),
               ]),
@@ -560,6 +564,8 @@ class _IssuePageState extends State<IssuePage> {
           final isNew = p.state == 'draft';
           final (label, bg, fg) = p.entering
               ? ('Being entered', const Color(0xFFEEEEEE), Brand.muted)
+              : p.urgent
+                  ? ('URGENT · today', const Color(0xFFFCEBEB), const Color(0xFFA32D2D))
               : p.late
                   ? ('LATE', const Color(0xFFFAEEDA), const Color(0xFF854F0B))
                   : isNew
@@ -635,7 +641,7 @@ class _IssuePageState extends State<IssuePage> {
         : c.p == null
             ? '${c.outlet}  -  ISSUE WITHOUT REQUEST'
             : '${c.outlet}  -  request ${c.p!.rootName}  -  trip ${c.p!.tripNo}  (required ${fmtDt(c.p!.scheduledDate, time: false)})'
-                '${c.p!.late ? '   LATE' : ''}${c.isNew ? '   NEW - not accepted yet' : ''}';
+                '${c.p!.urgent ? '   URGENT - for today' : ''}${c.p!.late ? '   LATE' : ''}${c.isNew ? '   NEW - not accepted yet' : ''}';
     final runs = (app.cfg['vehicle_runs'] as num?)?.toInt() ?? 3;
     final done = rows.where((r) => r.iss > 0).length;
     final vis = _visible;
@@ -793,7 +799,7 @@ class _IssuePageState extends State<IssuePage> {
     final title = c.p == null ? '${c.outlet} · without request' : '${c.outlet} · ${c.p!.rootName.split('/').last} · trip ${c.p!.tripNo}';
     final sub = c.p == null
         ? '$done/${rows.length} products issued'
-        : 'Required ${fmtDt(c.p!.scheduledDate, time: false)} · $done/${rows.length} products issued${c.p!.late ? ' · LATE' : ''}${c.isNew ? ' · NEW' : ''}';
+        : 'Required ${fmtDt(c.p!.scheduledDate, time: false)} · $done/${rows.length} products issued${c.p!.urgent ? ' · URGENT today' : ''}${c.p!.late ? ' · LATE' : ''}${c.isNew ? ' · NEW' : ''}';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // header
       Container(
