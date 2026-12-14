@@ -636,10 +636,13 @@ Widget addButton(VoidCallback onTap) => Material(
     );
 
 /// Bottom action bar of a phone page (white, top border).
+/// Kept above Android's own navigation buttons / gesture bar (SafeArea), also on full-screen pages.
 Widget bottomBar(List<Widget> children) => Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Brand.border))),
-      child: Row(children: children),
+      child: SafeArea(
+        top: false,
+        child: Padding(padding: const EdgeInsets.fromLTRB(10, 8, 10, 8), child: Row(children: children)),
+      ),
     );
 
 
