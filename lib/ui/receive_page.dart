@@ -20,7 +20,12 @@ class _ReceivePageState extends State<ReceivePage> {
   Service get s => app.service!;
   int? shop;
   bool showDone = false;
+  /// outlets: false = deliveries coming in, true = what this shop sent to other shops (view only)
+  bool sentMode = false;
   List<Picking> items = [];
+
+  /// Only the receiving shop's own device may confirm.
+  bool canConfirm(Picking p) => !sentMode && !app.isStore && p.state != 'done' && p.outletId == app.myOutlet;
   int? sel;
 
   @override
@@ -32,11 +37,14 @@ class _ReceivePageState extends State<ReceivePage> {
 
   Future<void> load() async {
     if (shop == null) return;
-    final r = await run(context,
-        () => s.receipts(
-            outletIds: [shop!],
-            states: showDone ? null : ['confirmed', 'waiting', 'assigned'],
-            from: showDone ? DateTime.now().subtract(const Duration(days: 14)) : null),
+    final r = await run(
+        context,
+        () => sentMode
+            ? s.sentToShops(shop!, showDone: showDone)
+            : s.receipts(
+                outletIds: [shop!],
+                states: showDone ? null : ['confirmed', 'waiting', 'assigned'],
+                from: showDone ? DateTime.now().subtract(const Duration(days: 14)) : null),
         title: 'Receipts');
     if (r == null || !mounted) return;
     setState(() {
@@ -49,14 +57,14 @@ class _ReceivePageState extends State<ReceivePage> {
 
   Future<void> accept() async {
     final p = cur;
-    if (p == null || p.state == 'done') return;
+    if (p == null || !canConfirm(p)) return;
     if (!await confirm(context, 'Confirm received',
         'Confirm you received all ${p.lines.length} items of ${p.name} in the quantities shown?\n\n'
         'If something is missing, do NOT confirm: call the store first.', yes: 'Confirm received')) {
       return;
     }
     final ok = await run(context, () async {
-      await s.acceptReceipt(p.id);
+      await s.acceptReceipt(p.id, forOutlet: app.myOutlet);
       return true;
     }, title: 'Confirm received');
     if (ok == true && mounted) toast(context, '${p.name} received into ${p.outlet}.');
@@ -71,9 +79,16 @@ class _ReceivePageState extends State<ReceivePage> {
           return Card(
             color: i == sel ? const Color(0xFFE3EEFF) : (p.state != 'done' ? Brand.yellow : Colors.white),
             child: ListTile(
-              title: Text('${p.name}  ·  from ${p.ref}', style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text('${p.outlet}  ·  issued ${fmtDt(p.issuedAt ?? (p.dateDone.isNotEmpty ? p.dateDone : p.scheduledDate))}${p.run != null ? '  ·  run ${p.run}' : ''}  ·  ${p.lines.length} items'),
-              trailing: statusChip(rcvStateLabel[p.state] ?? p.state, p.state == 'done' ? Brand.green : Brand.orange),
+              title: Text(sentMode ? '${p.name}  →  ${p.outlet}' : '${p.name}  ·  from ${s.sourceOf(p)}',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text('${sentMode ? 'sent' : p.outlet}  ·  ${sentMode ? '' : 'issued '} ${fmtDt(p.issuedAt ?? (p.dateDone.isNotEmpty ? p.dateDone : p.scheduledDate))}${p.run != null ? '  ·  run ${p.run}' : ''}  ·  ${p.lines.length} items'),
+              trailing: statusChip(
+                  p.state == 'done'
+                      ? (rcvStateLabel[p.state] ?? p.state)
+                      : (sentMode || app.isStore)
+                          ? 'Waiting for ${sentMode ? p.outlet : 'shop'}'
+                          : (rcvStateLabel[p.state] ?? p.state),
+                  p.state == 'done' ? Brand.green : Brand.orange),
               onTap: () => setState(() => sel = i),
             ),
           );
@@ -82,10 +97,21 @@ class _ReceivePageState extends State<ReceivePage> {
 
   Widget _details() {
     final p = cur;
-    if (p == null) return Center(child: Text('${items.where((x) => x.state != 'done').length} delivery(ies) waiting for Confirm received',
-        style: const TextStyle(color: Brand.muted)));
+    if (p == null) {
+      final n = items.where((x) => x.state != 'done').length;
+      return Center(
+          child: Text(
+              sentMode
+                  ? '$n delivery(ies) sent to other shops, waiting for them to confirm'
+                  : app.isStore
+                      ? '$n delivery(ies) waiting for the shop to confirm.\nView only: each shop confirms its own deliveries.'
+                      : '$n delivery(ies) waiting for Confirm received',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Brand.muted)));
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('${p.name} from store (${p.ref}) - ${rcvStateLabel[p.state]}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+      Text(sentMode ? '${p.name} to ${p.outlet} - ${p.state == 'done' ? 'received' : 'waiting for ${p.outlet}'}'
+          : '${p.name} from ${s.sourceOf(p)} - ${rcvStateLabel[p.state]}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
       const SizedBox(height: 6),
       Expanded(
           child: SimpleTable(const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Issued qty', flex: 2, right: true)],
@@ -102,7 +128,11 @@ class _ReceivePageState extends State<ReceivePage> {
             icon: const Icon(Icons.print),
             label: const Text('Print')),
         const Spacer(),
-        FilledButton.icon(onPressed: p.state == 'done' ? null : accept, icon: const Icon(Icons.check), label: const Text('Confirm received')),
+        if (canConfirm(p))
+          FilledButton.icon(onPressed: accept, icon: const Icon(Icons.check), label: const Text('Confirm received'))
+        else if (p.state != 'done')
+          Text(sentMode ? 'Only ${p.outlet} can confirm' : app.isStore ? 'View only - ${p.outlet} confirms' : 'Only ${p.outlet} can confirm',
+              style: const TextStyle(color: Brand.muted)),
       ]),
     ]);
   }
@@ -127,6 +157,18 @@ class _ReceivePageState extends State<ReceivePage> {
               : null,
         ),
       ),
+      if (!app.isStore && s.direct)
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('To receive'), icon: Icon(Icons.move_to_inbox)),
+            ButtonSegment(value: true, label: Text('Sent to other shops'), icon: Icon(Icons.outbox)),
+          ],
+          selected: {sentMode},
+          onSelectionChanged: (v) {
+            sentMode = v.first;
+            load();
+          },
+        ),
       FilterChip(
           label: const Text('Show received (last 50)'),
           selected: showDone,

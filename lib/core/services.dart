@@ -254,6 +254,26 @@ class Service {
 
   // ------------------------------------------------------------ signed-in user
   Rec? _me;
+  /// The signed-in user's shop from Odoo (Settings -> Users -> Default Warehouse).
+  /// (has a default warehouse, that warehouse's shop location or null when it is not a shop)
+  Future<(bool, int?)> userShop() async {
+    final uid = c.uid ?? await c.authenticate();
+    Rec u;
+    try {
+      u = (await c.read('res.users', [uid], ['property_warehouse_id'])).first;
+    } catch (_) {
+      return (false, null);
+    }
+    final wid = m2oId(u['property_warehouse_id']);
+    if (wid == null) return (false, null);
+    final w = await c.read('stock.warehouse', [wid], ['lot_stock_id']);
+    final loc = w.isEmpty ? null : m2oId(w.first['lot_stock_id']);
+    for (final o in cfg.outlets) {
+      if (o['location_id'] == loc) return (true, loc);
+    }
+    return (true, null);
+  }
+
   Future<Rec> _user() async =>
       _me ??= (await c.read('res.users', [c.uid ?? await c.authenticate()], ['name', 'partner_id', 'company_id'])).first;
 
@@ -396,13 +416,24 @@ class Service {
   }
 
   // ------------------------------------------------------------ company settings kept in Odoo
-  // One small JSON file attached to the company in Odoo. Every user can read it; only an Odoo
-  // administrator (who may change the company) can save it.
-  Future<List<Rec>> _sharedFile() async {
+  // One small JSON file attached to the company's main (first) warehouse in Odoo. Every user can
+  // read it; an Inventory Administrator (who may change warehouses) can save it. Older versions
+  // kept it on the company record: still read from there when the warehouse has none yet.
+  Future<int?> _mainWarehouse() async {
     final cid = m2oId((await _user())['company_id']);
-    return c.searchRead('ir.attachment',
-        [['res_model', '=', 'res.company'], ['res_id', '=', cid], ['name', '=', sharedFileName]],
-        ['id', 'datas'], limit: 1);
+    final r = await c.searchRead('stock.warehouse', [['company_id', '=', cid]], ['id'], order: 'id asc', limit: 1);
+    return r.isEmpty ? null : r.first['id'] as int;
+  }
+
+  Future<List<Rec>> _fileOn(String model, int? id) async => id == null
+      ? <Rec>[]
+      : c.searchRead('ir.attachment', [['res_model', '=', model], ['res_id', '=', id], ['name', '=', sharedFileName]],
+          ['id', 'datas'], limit: 1);
+
+  Future<List<Rec>> _sharedFile() async {
+    final w = await _fileOn('stock.warehouse', await _mainWarehouse());
+    if (w.isNotEmpty) return w;
+    return _fileOn('res.company', m2oId((await _user())['company_id']));
   }
 
   /// {'settings': {...}, 'saved_by': ..., 'saved_at': ...} or null when nothing was saved yet.
@@ -421,19 +452,20 @@ class Service {
     };
     final datas = base64.encode(utf8.encode(jsonEncode(payload)));
     try {
-      final f = await _sharedFile();
+      final wid = await _mainWarehouse();
+      if (wid == null) throw AppError('No warehouse found in Odoo for your company.');
+      final f = await _fileOn('stock.warehouse', wid);
       if (f.isNotEmpty) {
         await c.write('ir.attachment', [f.first['id'] as int], {'datas': datas});
       } else {
-        final cid = m2oId((await _user())['company_id']);
         await c.create('ir.attachment', {
-          'name': sharedFileName, 'res_model': 'res.company', 'res_id': cid,
+          'name': sharedFileName, 'res_model': 'stock.warehouse', 'res_id': wid,
           'mimetype': 'application/json', 'datas': datas,
         });
       }
     } on OdooError catch (e) {
-      throw AppError('Saved on this device only. Saving for all devices needs an Odoo administrator '
-          '(Settings rights).\n\nOdoo said: $e');
+      throw AppError('Saved on this device only. Saving for all devices needs Inventory Administrator rights '
+          'in Odoo (Settings -> Users -> Inventory: Administrator).\n\nOdoo said: $e');
     }
   }
 
@@ -1324,7 +1356,8 @@ class Service {
   /// Direct flow: requests the store has issued (on the way / accepted), shaped like receipts.
   Future<List<Picking>> _directReceipts({List<int>? outletIds, List<String>? states, DateTime? from, DateTime? to, int? run}) async {
     final dom = [..._reqDomain(), ['origin', 'ilike', '|ISSUED@']];
-    if (outletIds != null && outletIds.isNotEmpty) dom.add(['picking_type_id', 'in', [for (final o in outletIds) typeOf(o)].whereType<int>().toList()]);
+    // everything sent INTO the shop (its location or one inside it), from production or another shop
+    if (outletIds != null && outletIds.isNotEmpty) dom.add(['location_dest_id', 'child_of', outletIds]);
     if (states != null) dom.add(['state', 'in', states]);
     if (from != null) dom.add(['write_date', '>=', dayStartUtc(from)]); // issuing writes the transfer
     var res = await _attachMoves(await _pickings(dom, order: 'id desc'));
@@ -1350,7 +1383,40 @@ class Service {
     return res;
   }
 
-  Future<void> acceptReceipt(int receiptId) async {
+  /// Deliveries a shop sent to other shops (outlet-to-outlet), waiting or received - view only.
+  Future<List<Picking>> sentToShops(int outletId, {bool showDone = false}) async {
+    if (!direct) return [];
+    final dom = [..._reqDomain(), ['origin', 'ilike', '|ISSUED@'], ['location_id', 'child_of', [outletId]],
+      ['state', 'in', showDone ? ['confirmed', 'waiting', 'assigned', 'done'] : ['confirmed', 'waiting', 'assigned']]];
+    final res = await _attachMoves(await _pickings(dom, order: 'id desc'));
+    final out = res.where((p) => p.outletId != outletId).take(50).toList();
+    for (final p in out) {
+      for (final l in p.lines) {
+        l.requested = l.issued;
+      }
+    }
+    return out;
+  }
+
+  /// Where a delivery comes from: a shop's name, or the location (e.g. "Production").
+  String sourceOf(Picking p) {
+    final src = m2oId(p.raw['location_id']);
+    for (final o in cfg.outlets) {
+      if (o['location_id'] == src) return str(o['name']);
+    }
+    final n = m2oName(p.raw['location_id']);
+    return n.startsWith('Virtual Locations/') ? n.substring('Virtual Locations/'.length) : n;
+  }
+
+  /// Only the receiving shop may confirm: [forOutlet] is the shop of the device confirming.
+  Future<void> acceptReceipt(int receiptId, {int? forOutlet}) async {
+    if (forOutlet != null) {
+      final p = (await _pickings([['id', '=', receiptId]])).first;
+      _setHeader(p);
+      if (p.outletId != forOutlet) {
+        throw AppError('This delivery is for ${p.outlet.isEmpty ? 'another shop' : p.outlet}. Only that shop can confirm it.');
+      }
+    }
     if (direct) {
       final pk = (await c.read('stock.picking', [receiptId], ['state', 'origin'])).first;
       if (pk['state'] == 'done') throw AppError('Already received.');

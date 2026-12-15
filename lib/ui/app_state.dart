@@ -50,6 +50,29 @@ class AppState extends ChangeNotifier {
   /// Where the company settings came from, for the Settings screen.
   String sharedInfo = '';
 
+  /// The shop this Odoo user belongs to (Default Warehouse in Odoo); the device is then locked to it.
+  int? lockedOutlet;
+  /// false: the user has no Default Warehouse in Odoo - the device setting is used (with a note).
+  bool userWarehouseSet = true;
+
+  /// Apply the user's shop from Odoo: a shop user's device is always in outlet mode for that shop.
+  Future<void> applyUserShop() async {
+    final s = service;
+    if (s == null) return;
+    try {
+      final (has, loc) = await s.userShop();
+      userWarehouseSet = has;
+      lockedOutlet = loc;
+      if (loc != null && (cfg.data['mode'] != 'outlet' || cfg.data['outlet_location_id'] != loc)) {
+        cfg.data['mode'] = 'outlet';
+        cfg.data['outlet_location_id'] = loc;
+        await cfg.save();
+        _newService();
+      }
+      notifyListeners();
+    } catch (_) {}
+  }
+
   void setClient(OdooClient c) {
     client = c;
     stock = StockService(c);
@@ -68,6 +91,7 @@ class AppState extends ChangeNotifier {
   Future<void> _afterSignIn() async {
     await syncShared();
     await syncUser();
+    await applyUserShop();
     if (service != null) await notifier.start('${cfg['login']}@${cfg['db']}');
   }
 

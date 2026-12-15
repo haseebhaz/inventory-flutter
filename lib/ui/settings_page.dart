@@ -103,7 +103,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return full;
   }
 
-  DropdownButtonFormField<T> _dd<T>(String label, T? value, List<(T, String)> items, ValueChanged<T?> on) =>
+  DropdownButtonFormField<T> _dd<T>(String label, T? value, List<(T, String)> items, ValueChanged<T?>? on) =>
       DropdownButtonFormField<T>(
         key: ValueKey('$label|$value'),
         initialValue: items.any((e) => e.$1 == value) ? value : null,
@@ -196,7 +196,21 @@ class _SettingsPageState extends State<SettingsPage> {
             : TabBarView(children: [
                 ListView(padding: const EdgeInsets.all(16), children: [
                   _dd<String>('This device is', str(c['mode']), const [('store', 'Central store (all screens)'), ('outlet', 'Outlet / shop (request + receive)')],
-                      (v) => setState(() => c['mode'] = v)),
+                      widget.app.lockedOutlet != null ? null : (v) => setState(() => c['mode'] = v)),
+                  if (widget.app.lockedOutlet != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text('🔒 Shop from your Odoo user (Default Warehouse): ${chosen[widget.app.lockedOutlet] ?? ''}. '
+                          'To change it: Odoo -> Settings -> Users -> Default Warehouse.',
+                          style: const TextStyle(fontSize: 12, color: Brand.muted)),
+                    )
+                  else if (!widget.app.userWarehouseSet)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text('Set this user\'s Default Warehouse in Odoo (Settings -> Users -> Inventory) - '
+                          'then the device is locked to that shop.',
+                          style: TextStyle(fontSize: 12, color: Color(0xFFB35A00))),
+                    ),
                   const SizedBox(height: 12),
                   Panel(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -347,7 +361,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(height: 12),
                   if (c['mode'] == 'outlet') ...[
                     _dd<int>("This shop (outlet mode)", c['outlet_location_id'] as int?,
-                        [for (final e in chosen.entries) (e.key, e.value)], (v) => setState(() => c['outlet_location_id'] = v)),
+                        [for (final e in chosen.entries) (e.key, e.value)],
+                        widget.app.lockedOutlet != null ? null : (v) => setState(() => c['outlet_location_id'] = v)),
                     const SizedBox(height: 12),
                   ],
                   _dd<String>('Department from category', str(c['department_level']), const [
