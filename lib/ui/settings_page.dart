@@ -45,6 +45,14 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _typeProblem(int loc) {
     final id = otype[loc];
     if (id == null) return null;
+    final dup = [
+      for (final e in otype.entries)
+        if (e.key != loc && e.value == id && chosen.containsKey(e.key)) chosen[e.key] ?? 'another shop'
+    ];
+    if (dup.isNotEmpty) {
+      return 'Same request type as ${dup.join(', ')}. Each shop needs its own request type, '
+          'otherwise its orders show under the wrong shop.';
+    }
     final t = ptypes.where((p) => p['id'] == id).firstOrNull;
     if (t == null) return null;
     final src = m2oId(t['default_location_src_id']);

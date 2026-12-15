@@ -465,14 +465,32 @@ class Service {
   int? outletOf(Picking p) {
     final oid = parseOrigin(p.origin).$1;
     if (oid != null || !direct) return oid;
-    // Direct flow: the shop is known from its own request operation type (the transfer may go to a
-    // sub-location of the shop, or to a location other than the one ticked in Settings).
-    final t = m2oId(p.raw['picking_type_id']);
-    for (final o in cfg.outlets) {
-      if (o['picking_type_id'] == t) return o['location_id'] as int;
-    }
+    // Direct flow. 1) Where the goods go: the shop's location (or a sub-location of it) - this stays
+    // right even if a device has the request types set wrongly.
     final dest = m2oId(p.raw['location_dest_id']);
-    return cfg.outlets.any((o) => o['location_id'] == dest) ? dest : null;
+    if (cfg.outlets.any((o) => o['location_id'] == dest)) return dest;
+    final dn = m2oName(p.raw['location_dest_id']);
+    if (dn.isNotEmpty) {
+      for (final e in _outletLocNames.entries) {
+        if (e.value.isNotEmpty && dn.startsWith('${e.value}/')) return e.key;
+      }
+    }
+    // 2) The shop's own request operation type - only when exactly one shop uses that type.
+    final t = m2oId(p.raw['picking_type_id']);
+    final same = [for (final o in cfg.outlets) if (o['picking_type_id'] == t) o['location_id'] as int];
+    return same.length == 1 ? same.first : null;
+  }
+
+  /// Full names of the shops' locations ("YWH/Stock"), to recognise transfers to their sub-locations.
+  final Map<int, String> _outletLocNames = {};
+  Future<void> _loadOutletLocNames() async {
+    final ids = [for (final o in cfg.outlets) if (o['location_id'] is int) o['location_id'] as int];
+    if (ids.isEmpty || ids.every(_outletLocNames.containsKey)) return;
+    try {
+      for (final r in await c.read('stock.location', ids, ['complete_name'])) {
+        _outletLocNames[r['id'] as int] = str(r['complete_name']);
+      }
+    } catch (_) {}
   }
 
   void checkSetup() {
@@ -878,8 +896,10 @@ class Service {
   }
 
   // ------------------------------------------------------- reading data
-  Future<List<Picking>> _pickings(List domain, {String order = 'scheduled_date asc, id asc'}) async =>
-      (await c.searchRead('stock.picking', domain, pickFields, order: order)).map(Picking.new).toList();
+  Future<List<Picking>> _pickings(List domain, {String order = 'scheduled_date asc, id asc'}) async {
+    if (direct) await _loadOutletLocNames();
+    return (await c.searchRead('stock.picking', domain, pickFields, order: order)).map(Picking.new).toList();
+  }
 
   static (double, double) _reqIss(String state, List<Rec> moves, {bool issuedOpen = false}) {
     if (issuedOpen) {
@@ -1318,6 +1338,8 @@ class Service {
       }).toList();
     }
     if (run != null) res = res.where((p) => p.run == run).toList();
+    // only this shop's deliveries (several shops may share a request type on a wrongly set device)
+    if (outletIds != null && outletIds.isNotEmpty) res = res.where((p) => outletIds.contains(p.outletId)).toList();
     for (final p in res) {
       p.ref = p.name;
       p.receiptName = p.name;
