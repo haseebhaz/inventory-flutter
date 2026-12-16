@@ -170,6 +170,8 @@ class Line {
   final Rec product;
   final String code, barcode, name, uom, department;
   double requested = 0, issued = 0, allDemand = 0, pending = 0, short = 0, over = 0;
+  /// Receiving: what the shop asked for on this delivery (before [requested] is set to the issued qty)
+  double asked = 0;
   double received = 0, inTransit = 0;
   /// Issue saved in Odoo but not validated yet (quantity on picked moves of an open transfer)
   double saved = 0;
@@ -1382,6 +1384,7 @@ class Service {
       p.ref = p.name;
       p.receiptName = p.name;
       for (final l in p.lines) {
+        l.asked = l.requested;
         l.requested = l.issued; // what the shop must find in the delivery
       }
     }
@@ -1397,6 +1400,7 @@ class Service {
     final out = res.where((p) => p.outletId != outletId).take(50).toList();
     for (final p in out) {
       for (final l in p.lines) {
+        l.asked = l.requested;
         l.requested = l.issued;
       }
     }

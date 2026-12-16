@@ -109,13 +109,30 @@ class _ReceivePageState extends State<ReceivePage> {
               textAlign: TextAlign.center,
               style: const TextStyle(color: Brand.muted)));
     }
+    // requested vs issued: rows where less was sent are orange
+    bool isShort(Line l) => l.asked > l.requested + 1e-9;
+    final shortLines = p.lines.where(isShort).toList();
+    final shortTotal = shortLines.fold<double>(0, (a, l) => a + l.asked - l.requested);
+    final units = {for (final l in shortLines) l.uom};
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(sentMode ? '${p.name} to ${p.outlet} - ${p.state == 'done' ? 'received' : 'waiting for ${p.outlet}'}'
           : '${p.name} from ${s.sourceOf(p)} - ${rcvStateLabel[p.state]}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
       const SizedBox(height: 6),
+      if (shortLines.isNotEmpty)
+        Container(
+          margin: const EdgeInsets.only(bottom: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(color: const Color(0xFFFFF1D6), borderRadius: BorderRadius.circular(8)),
+          child: Text(
+              '⚠ ${shortLines.length} product(s) short'
+              '${units.length == 1 ? ': ${fmtQty(shortTotal)} ${units.first} less than requested' : ''}',
+              style: const TextStyle(color: Color(0xFF8A5300), fontWeight: FontWeight.w600)),
+        ),
       Expanded(
-          child: SimpleTable(const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Issued qty', flex: 2, right: true)],
-              [for (final l in p.lines) [pname(l.product), l.uom, fmtQty(l.requested)]])),
+          child: SimpleTable(
+              const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Requested', flex: 3, right: true), TCol('Issued', flex: 3, right: true)],
+              [for (final l in p.lines) [pname(l.product), l.uom, l.asked > 0 ? fmtQty(l.asked) : '-', fmtQty(l.requested)]],
+              colors: [for (final l in p.lines) isShort(l) ? const Color(0xFFFFF1D6) : null])),
       const SizedBox(height: 6),
       Row(children: [
         OutlinedButton.icon(
@@ -129,11 +146,15 @@ class _ReceivePageState extends State<ReceivePage> {
             label: const Text('Print')),
         const Spacer(),
         if (canConfirm(p))
-          FilledButton.icon(onPressed: accept, icon: const Icon(Icons.check), label: const Text('Confirm received'))
-        else if (p.state != 'done')
-          Text(sentMode ? 'Only ${p.outlet} can confirm' : app.isStore ? 'View only - ${p.outlet} confirms' : 'Only ${p.outlet} can confirm',
-              style: const TextStyle(color: Brand.muted)),
+          FilledButton.icon(onPressed: accept, icon: const Icon(Icons.check), label: const Text('Confirm received')),
       ]),
+      if (!canConfirm(p) && p.state != 'done')
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+              '🔒 ${sentMode ? 'Only ${p.outlet} can confirm this delivery.' : app.isStore ? 'View only: ${p.outlet} confirms this delivery.' : 'Only ${p.outlet} can confirm this delivery.'}',
+              style: const TextStyle(color: Brand.muted)),
+        ),
     ]);
   }
 

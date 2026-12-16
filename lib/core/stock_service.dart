@@ -155,6 +155,98 @@ class StockService {
   Future<List<SRec>> categories() async =>
       _cats ??= await c.searchRead('product.category', [], ['id', 'complete_name'], order: 'complete_name');
 
+  // ------------------------------------------------------------ stock count / adjustments
+  bool? _invAdmin;
+
+  /// Inventory / Administrator: may apply counted quantities (changes on hand).
+  Future<bool> isInventoryAdmin() async {
+    if (_invAdmin != null) return _invAdmin!;
+    try {
+      _invAdmin = await c.execute('res.users', 'has_group', [[c.uid ?? await c.authenticate()], 'stock.group_stock_manager']) == true;
+    } catch (_) {
+      _invAdmin = false;
+    }
+    return _invAdmin!;
+  }
+
+  /// Internal locations inside [roots] (a shop's or warehouse's stock location), for the location filter.
+  Future<List<SRec>> locationsUnder(List<int> roots) async => roots.isEmpty
+      ? []
+      : c.searchRead('stock.location', [['id', 'child_of', roots], ['usage', '=', 'internal']], ['id', 'complete_name'],
+          order: 'complete_name');
+
+  static const _inv = {'inventory_mode': true};
+
+  /// Products in [locationId] (and locations inside it) with on hand and the saved count.
+  Future<List<CountLine>> countLines(int locationId, {int? categId, String search = '', bool includeZero = false}) async {
+    final prodDom = <dynamic>[];
+    if (categId != null) prodDom.add(['product_id.categ_id', 'child_of', categId]);
+    final q = search.trim();
+    if (q.isNotEmpty) {
+      prodDom.addAll(['|', '|', ['product_id.name', 'ilike', q], ['product_id.default_code', 'ilike', q], ['product_id.barcode', '=', q]]);
+    }
+    final quants = await c.searchRead(
+        'stock.quant',
+        [['location_id', 'child_of', locationId], ['location_id.usage', '=', 'internal'], ...prodDom],
+        ['id', 'product_id', 'location_id', 'quantity', 'inventory_quantity', 'inventory_quantity_set', 'product_uom_id'],
+        limit: 800);
+    final ids = {for (final r in quants) m2oId(r['product_id'])}.whereType<int>().toList();
+    final out = <CountLine>[];
+    final prods = <int, SRec>{};
+    if (ids.isNotEmpty) {
+      for (final r in await c.read('product.product', ids, ['id', 'display_name', 'default_code', 'barcode', 'standard_price', 'uom_id'])) {
+        prods[r['id'] as int] = r;
+      }
+    }
+    for (final r in quants) {
+      final pid = m2oId(r['product_id']);
+      if (pid == null) continue;
+      if (!includeZero && numOf(r['quantity']) == 0 && r['inventory_quantity_set'] != true) continue;
+      out.add(CountLine(prods[pid] ?? {'id': pid, 'display_name': m2oName(r['product_id'])}, m2oId(r['location_id'])!,
+          m2oName(r['location_id']), numOf(r['quantity']),
+          quantId: r['id'] as int, counted: r['inventory_quantity_set'] == true ? numOf(r['inventory_quantity']) : null));
+    }
+    if (includeZero) {
+      // products with no stock record in this location yet (can still be counted)
+      final pDom = [...await _storable(), if (categId != null) ['categ_id', 'child_of', categId],
+        if (q.isNotEmpty) ...['|', '|', ['name', 'ilike', q], ['default_code', 'ilike', q], ['barcode', '=', q]],
+        if (ids.isNotEmpty) ['id', 'not in', ids]];
+      for (final r in await c.searchRead('product.product', pDom,
+          ['id', 'display_name', 'default_code', 'barcode', 'standard_price', 'uom_id'], limit: 300, order: 'name')) {
+        out.add(CountLine(r, locationId, '', 0));
+      }
+    }
+    out.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return out;
+  }
+
+  /// Save counted quantities in Odoo (not applied: on hand does not change yet). null = clear the count.
+  Future<void> saveCounts(Map<CountLine, double?> counts) async {
+    for (final e in counts.entries) {
+      final l = e.key;
+      if (e.value == null) {
+        if (l.quantId != null) await c.execute('stock.quant', 'action_clear_inventory_quantity', [[l.quantId]], {'context': _inv});
+        l.counted = null;
+        continue;
+      }
+      if (l.quantId != null) {
+        await c.execute('stock.quant', 'write', [[l.quantId], {'inventory_quantity': e.value}], {'context': _inv});
+      } else {
+        l.quantId = await c.create('stock.quant',
+            {'product_id': l.productId, 'location_id': l.locationId, 'inventory_quantity': e.value}, context: _inv);
+      }
+      l.counted = e.value;
+    }
+  }
+
+  /// Apply saved counts: Odoo makes the adjustment moves (with [reason] as their name).
+  Future<void> applyCounts(List<CountLine> lines, String reason) async {
+    final ids = [for (final l in lines) if (l.quantId != null && l.counted != null) l.quantId!];
+    if (ids.isEmpty) return;
+    await c.execute('stock.quant', 'action_apply_inventory', [ids],
+        {'context': {..._inv, if (reason.trim().isNotEmpty) 'inventory_name': reason.trim()}});
+  }
+
   // ------------------------------------------------------------ products
   static const _productFields = [
     'id', 'name', 'display_name', 'default_code', 'barcode', 'categ_id', 'uom_id', 'qty_available', 'free_qty',
@@ -539,4 +631,23 @@ class StockService {
     ]) as num;
     return n.toInt();
   }
+}
+
+/// One product in one location for the stock count (Adjustments tab).
+class CountLine {
+  final SRec product;
+  final int locationId;
+  final String location;
+  final double onHand;
+  int? quantId;
+  /// saved count in Odoo (inventory_quantity), null = not counted
+  double? counted;
+  CountLine(this.product, this.locationId, this.location, this.onHand, {this.quantId, this.counted});
+  int get productId => product['id'] as int;
+  String get name => str(product['display_name']);
+  String get code => str(product['default_code']);
+  String get barcode => str(product['barcode']);
+  String get uom => m2oName(product['uom_id']);
+  double get cost => numOf(product['standard_price']);
+  double? get diff => counted == null ? null : counted! - onHand;
 }

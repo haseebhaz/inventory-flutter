@@ -11,6 +11,7 @@ import '../platform/platform.dart' as plat;
 import 'app_state.dart';
 import 'common.dart';
 import 'stock_export.dart';
+import 'stock_adjust.dart';
 import 'stock_numbers.dart';
 import 'theme.dart';
 
@@ -216,7 +217,7 @@ class StockHomePage extends StatefulWidget {
 
 class _StockHomePageState extends State<StockHomePage> with SingleTickerProviderStateMixin {
   // Phase 2 tabs (Dashboard, Valuation, Aging, Reordering) show only the user's own stock
-  static const titles = ['Dashboard', 'Products', 'Stock overview', 'Stock ledger', 'Receipts & transfers', 'Valuation', 'Aging', 'Reordering'];
+  static const titles = ['Dashboard', 'Products', 'Stock overview', 'Stock ledger', 'Receipts & transfers', 'Valuation', 'Aging', 'Reordering', 'Adjustments'];
   late final TabController tabs = TabController(length: titles.length, vsync: this)..addListener(_changed);
   final Set<int> _opened = {0};
   late final StockNumbers numbers = StockNumbers(widget.app);
@@ -242,7 +243,8 @@ class _StockHomePageState extends State<StockHomePage> with SingleTickerProvider
         4 => StockTransfersPage(widget.app),
         5 => StockValuationPage(numbers),
         6 => StockAgingPage(numbers),
-        _ => StockReorderPage(numbers),
+        7 => StockReorderPage(numbers),
+        _ => StockAdjustPage(widget.app),
       };
 
   @override
