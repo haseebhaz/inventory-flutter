@@ -84,4 +84,22 @@ void main() {
     }
     expect(text.contains('Mnsr'), true);
   });
+
+  test('thermal production sheet: a dashed line between products, not after the last one', () {
+    Src shop(int id, String name) {
+      final a = Line(1, {'id': 1, 'name': 'Fathayer Pizza'}, 'P1', '', 'Fathayer Pizza', 'EA', 'Fatayer')..requested = 5;
+      final b = Line(2, {'id': 2, 'name': 'Fathayer Spinach'}, 'P2', '', 'Fathayer Spinach', 'EA', 'Fatayer')..requested = 3;
+      return Src(id, name, 'R$id', 'Accepted', '2026-12-16 00:00:00', [a, b]);
+    }
+
+    for (final (fmt, chars) in [('thermal', 48), ('thermal_wide', 69)]) {
+      final r = productionSheet([shop(1, 'Town Store'), shop(2, 'Yahar Store')], fmt, '16-12-2026', 'carawan');
+      final text = String.fromCharCodes(escposText(r, chars: chars).where((c) => c == 10 || (c >= 32 && c < 127)));
+      final dashes = text.split('\n').where((l) => l.trim() == '-' * chars).length;
+      // 2 around the column header + 1 between the two products
+      expect(dashes, 3, reason: fmt);
+    }
+    // A4 keeps its own table lines
+    expect(productionSheet([shop(1, 'Town Store')], 'a4', '16-12-2026', 'c').sections.first.rowLines, false);
+  });
 }

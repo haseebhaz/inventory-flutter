@@ -31,8 +31,15 @@ class Section {
   final bool pageBreak;
   bool cutAfter;
   final List<String> signatures;
+  /// thermal: a thin dashed line after each product (with its shop lines) - easier to follow a row
+  final bool rowLines;
   Section(this.heading, this.columns, this.rows,
-      {this.total, this.meta = const [], this.pageBreak = false, this.cutAfter = false, this.signatures = const []});
+      {this.total, this.meta = const [], this.pageBreak = false, this.cutAfter = false, this.signatures = const [],
+      this.rowLines = false});
+
+  /// Draw a row line after row [i]: it ends a product block and more products follow.
+  bool lineAfter(int i) =>
+      rowLines && !rows[i].head && i + 1 < rows.length && !rows[i + 1].sub && !rows[i + 1].head;
 }
 
 class Report {
@@ -226,7 +233,8 @@ Report productionSheet(List<Src> ps, String fmt, String per, String company, [Se
         total: total,
         meta: [('Items', '${items.length}'), if (wide) ('Shops', [for (final e in short.entries) '${e.value} = ${e.key}'].join('   '))],
         pageBreak: sections.isNotEmpty, cutAfter: true,
-        signatures: ['Prepared by', 'Production']));
+        signatures: ['Prepared by', 'Production'],
+        rowLines: fmt != 'a4'));
   }
   return Report('PRODUCTION REQUEST SHEET',
       [('Required date', per), ('Shops', shops.values.isEmpty ? '-' : shops.values.join(', '))], sections,

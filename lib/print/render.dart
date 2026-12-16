@@ -73,15 +73,21 @@ List<pw.Widget> _section(Section s, {required bool a4}) {
           children: [for (var j = 0; j < idx.length; j++) cell(s.columns[idx[j]].label, j, bold: true)]),
       if (s.rows.isEmpty)
         pw.TableRow(children: [for (var j = 0; j < idx.length; j++) cell(j == 0 ? 'No items' : '', j)]),
-      for (final r in s.rows)
-        if (r.head)
+      for (var i = 0; i < s.rows.length; i++)
+        if (s.rows[i].head)
           pw.TableRow(decoration: pw.BoxDecoration(color: a4 ? PdfColors.grey200 : null), children: [
-            for (var j = 0; j < idx.length; j++) cell(j == 0 ? r.cells.first : '', j, bold: true)
+            for (var j = 0; j < idx.length; j++) cell(j == 0 ? s.rows[i].cells.first : '', j, bold: true)
           ])
         else
-          pw.TableRow(children: [
-            for (var j = 0; j < idx.length; j++) cell(r.sub ? (j < r.cells.length ? r.cells[j] : '') : r.cells[idx[j]], j, sub: r.sub)
-          ]),
+          pw.TableRow(
+              decoration: !a4 && s.lineAfter(i)
+                  ? const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(width: 0.5, style: pw.BorderStyle.dashed)))
+                  : null,
+              children: [
+                for (var j = 0; j < idx.length; j++)
+                  cell(s.rows[i].sub ? (j < s.rows[i].cells.length ? s.rows[i].cells[j] : '') : s.rows[i].cells[idx[j]], j,
+                      sub: s.rows[i].sub)
+              ]),
       if (s.total != null)
         pw.TableRow(
             decoration: pw.BoxDecoration(
@@ -254,7 +260,8 @@ Uint8List escposText(Report r, {int chars = 48, bool cut = true}) {
         out..addAll(_enc(l))..add(10);
       }
       out..addAll(_boldOff)..addAll(_enc('${'-' * chars}\n'));
-      for (final row in s.rows) {
+      for (var ri = 0; ri < s.rows.length; ri++) {
+        final row = s.rows[ri];
         if (row.head) {
           out..addAll(_boldOn)..addAll(_enc('${row.cells.first}\n'))..addAll(_boldOff);
           continue;
@@ -270,6 +277,7 @@ Uint8List escposText(Report r, {int chars = 48, bool cut = true}) {
         for (final l in _fmtRow(cells, s.columns, idx, chars)) {
           out..addAll(_enc(l))..add(10);
         }
+        if (s.lineAfter(ri)) out..addAll(_enc('${'-' * chars}'))..add(10);
       }
       if (s.total != null) {
         out..addAll(_enc('${'=' * chars}\n'))..addAll(_boldOn);
