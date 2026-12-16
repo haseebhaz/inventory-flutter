@@ -266,6 +266,11 @@ class Service {
     }
     final wid = m2oId(u['property_warehouse_id']);
     if (wid == null) return (false, null);
+    // never lock the main store (company's first warehouse) or an Inventory Administrator
+    if (wid == await _mainWarehouse()) return (true, null);
+    try {
+      if (await c.execute('res.users', 'has_group', [[uid], 'stock.group_stock_manager']) == true) return (true, null);
+    } catch (_) {}
     final w = await c.read('stock.warehouse', [wid], ['lot_stock_id']);
     final loc = w.isEmpty ? null : m2oId(w.first['lot_stock_id']);
     for (final o in cfg.outlets) {

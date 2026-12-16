@@ -64,8 +64,17 @@ class AppState extends ChangeNotifier {
       userWarehouseSet = has;
       lockedOutlet = loc;
       if (loc != null && (cfg.data['mode'] != 'outlet' || cfg.data['outlet_location_id'] != loc)) {
+        // remember how the device was set, to give it back if the user is no longer locked
+        cfg.data['before_lock'] ??= {'mode': cfg.data['mode'], 'outlet_location_id': cfg.data['outlet_location_id']};
         cfg.data['mode'] = 'outlet';
         cfg.data['outlet_location_id'] = loc;
+        await cfg.save();
+        _newService();
+      } else if (loc == null && cfg.data['before_lock'] is Map) {
+        final b = Map<String, dynamic>.from(cfg.data['before_lock'] as Map);
+        cfg.data['mode'] = b['mode'] ?? 'store';
+        cfg.data['outlet_location_id'] = b['outlet_location_id'];
+        cfg.data.remove('before_lock');
         await cfg.save();
         _newService();
       }
