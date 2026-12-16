@@ -94,7 +94,16 @@ void main() {
 
     for (final (fmt, chars) in [('thermal', 48), ('thermal_wide', 69)]) {
       final r = productionSheet([shop(1, 'Town Store'), shop(2, 'Yahar Store')], fmt, '16-12-2026', 'carawan');
-      final text = String.fromCharCodes(escposText(r, chars: chars).where((c) => c == 10 || (c >= 32 && c < 127)));
+      final raw = escposText(r, chars: chars);
+      final keep = <int>[];
+      for (var i = 0; i < raw.length; i++) {
+        if (raw[i] == 27 || raw[i] == 29) {
+          i += 2; // skip printer commands
+          continue;
+        }
+        if (raw[i] == 10 || (raw[i] >= 32 && raw[i] < 127)) keep.add(raw[i]);
+      }
+      final text = String.fromCharCodes(keep);
       final dashes = text.split('\n').where((l) => l.trim() == '-' * chars).length;
       // 2 around the column header + 1 between the two products
       expect(dashes, 3, reason: fmt);
