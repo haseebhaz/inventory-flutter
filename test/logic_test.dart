@@ -111,4 +111,15 @@ void main() {
     // A4 keeps its own table lines
     expect(productionSheet([shop(1, 'Town Store')], 'a4', '16-12-2026', 'c').sections.first.rowLines, false);
   });
+
+  test('closed short per product: marker read and removed with the trip markers', () {
+    const o = 'SR/12/Manazir Store|SENT@2026-12-18 08:00:00|ISSUED@2026-12-18 10:00:00|RUN=1|BAL=keep|CLOSE=45.78';
+    expect(closedOf(o), {45, 78});
+    expect(keepBalanceOf(o), true);
+    expect(closedOf('SR/12/Manazir Store|BAL=keep'), <int>{});
+    final s = stripIssue(o);
+    expect(s.contains('CLOSE'), false);
+    expect(s.contains('ISSUED'), false);
+    expect(parseOrigin(o).$1, 12);
+  });
 }

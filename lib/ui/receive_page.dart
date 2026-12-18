@@ -131,7 +131,15 @@ class _ReceivePageState extends State<ReceivePage> {
       Expanded(
           child: SimpleTable(
               const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Requested', flex: 3, right: true), TCol('Issued', flex: 3, right: true)],
-              [for (final l in p.lines) [pname(l.product), l.uom, l.asked > 0 ? fmtQty(l.asked) : '-', fmtQty(l.requested)]],
+              [
+                for (final l in p.lines)
+                  [
+                    '${pname(l.product)}${closedOf(p.origin).contains(l.productId) && isShort(l) ? '  · closed short' : ''}',
+                    l.uom,
+                    l.asked > 0 ? fmtQty(l.asked) : '-',
+                    fmtQty(l.requested)
+                  ]
+              ],
               colors: [for (final l in p.lines) isShort(l) ? const Color(0xFFFFF1D6) : null])),
       const SizedBox(height: 6),
       Row(children: [

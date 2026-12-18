@@ -403,6 +403,71 @@ class _IssuePageState extends State<IssuePage> {
     }
   }
 
+  /// Short products: Keep (balance on the next trip) or Close (not owed) for each one.
+  /// Returns the product ids closed short, or null when cancelled.
+  Future<Set<int>?> _shortDialog(String outlet, String request, List<rp.IssueRow> short, String msg) async {
+    final close = <int>{};
+    int pid(rp.IssueRow r) => r.product['id'] as int;
+    return showDialog<Set<int>>(
+        context: context,
+        builder: (c) => StatefulBuilder(builder: (c, set) {
+              final kept = [for (final r in short) if (!close.contains(pid(r))) '${r.name} ${fmtQty(r.req - r.iss)} ${r.uom}'];
+              final closed = [for (final r in short) if (close.contains(pid(r))) '${r.name} ${fmtQty(r.req - r.iss)} ${r.uom}'];
+              return AlertDialog(
+                title: Text('Validate issue · $outlet'),
+                content: SizedBox(
+                  width: 600,
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('$msg\n\n${request.isEmpty ? '' : '$request · '}${short.length} product(s) short. Choose for each one.',
+                        style: const TextStyle(fontSize: 13, color: Brand.muted)),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 6, children: [
+                      ActionChip(label: const Text('All: keep for next trip'), onPressed: () => set(close.clear)),
+                      ActionChip(label: const Text('All: close short'), onPressed: () => set(() => close.addAll(short.map(pid)))),
+                    ]),
+                    const SizedBox(height: 6),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(children: [
+                          for (final r in short)
+                            Container(
+                              decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.border))),
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Row(children: [
+                                Expanded(
+                                    child: Text('${r.name}\nReq ${fmtQty(r.req)} · issued ${fmtQty(r.iss)} · short ${fmtQty(r.req - r.iss)} ${r.uom}',
+                                        style: const TextStyle(fontSize: 13))),
+                                SegmentedButton<bool>(
+                                  showSelectedIcon: false,
+                                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                                  segments: const [
+                                    ButtonSegment(value: false, label: Text('Keep')),
+                                    ButtonSegment(value: true, label: Text('Close')),
+                                  ],
+                                  selected: {close.contains(pid(r))},
+                                  onSelectionChanged: (v) => set(() => v.first ? close.add(pid(r)) : close.remove(pid(r))),
+                                ),
+                              ]),
+                            ),
+                        ]),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (kept.isNotEmpty)
+                      Text('🚚 Next trip (balance): ${kept.join(', ')}', style: const TextStyle(fontSize: 12.5)),
+                    if (closed.isNotEmpty)
+                      Text('✕ Closed short: ${closed.join(', ')}. The shop is not owed these.',
+                          style: const TextStyle(fontSize: 12.5, color: Color(0xFFA32D2D))),
+                  ]),
+                ),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(c), child: const Text('Back to issue')),
+                  FilledButton(onPressed: () => Navigator.pop(c, {...close}), child: const Text('Confirm and send')),
+                ],
+              );
+            }));
+  }
+
   Future<void> _validateNow() async {
     final c = cur;
     if (c == null) return;
@@ -410,11 +475,16 @@ class _IssuePageState extends State<IssuePage> {
     final totIss = rows.fold<double>(0.0, (a, r) => a + r.iss), totReq = rows.fold<double>(0.0, (a, r) => a + r.req);
     final msg = 'Load on VEHICLE RUN $vRun for ${c.outlet}?\n\n${c.p == null ? 'Issue WITHOUT REQUEST: ${rows.where((r) => r.iss > 0).length} items, qty ${fmtQty(totIss)}.' : 'Issued qty ${fmtQty(totIss)} of ${fmtQty(totReq)} to deliver.'}';
     var keep = true;
+    var closeIds = <int>{};
     if (short.isNotEmpty) {
-      final ans = await choose(context, 'Short items', '$msg\n\n${short.length} line(s) are short. What about the balance?',
-          'Keep balance for next trip', 'Close request short');
-      if (ans == null) return;
-      keep = ans == 0;
+      // per product: keep the balance for the next trip, or close it short
+      final closed = await _shortDialog(c.outlet, c.p?.rootName ?? '', short, msg);
+      if (closed == null) return;
+      if (closed.length >= short.length) {
+        keep = false; // everything closed: like "Close request short"
+      } else {
+        closeIds = closed;
+      }
     } else if (!await confirm(context, 'Validate issue', msg, yes: 'Validate')) {
       return;
     }
@@ -439,7 +509,7 @@ class _IssuePageState extends State<IssuePage> {
         } else if (c.isNew) {
           await s.markTodo([pid]); // NEW request: accept it first
         }
-        final (rid, bo) = await s.issue(pid, iss, extra: ext, keepBalance: keep, run: vRun);
+        final (rid, bo) = await s.issue(pid, iss, extra: ext, keepBalance: keep, run: vRun, closeProducts: closeIds);
         issuedOk = true;
         balance = bo;
         done = await s.request(pid);

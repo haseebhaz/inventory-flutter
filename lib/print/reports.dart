@@ -65,10 +65,12 @@ class Src {
   final String note;
   /// outlet's urgent same-day request
   final bool urgent;
+  /// products closed short on this trip (no balance kept for them)
+  final Set<int> closed;
   Src(this.outletId, this.outlet, this.name, this.state, this.scheduledDate, this.lines,
-      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run, this.requestedBy = '', this.from = '', this.note = '', this.urgent = false});
+      {this.dateDone = '', this.receiptName = '', this.rootName = '', this.tripNo = 1, this.run, this.requestedBy = '', this.from = '', this.note = '', this.urgent = false, this.closed = const {}});
   factory Src.p(Picking p, {String from = ''}) => Src(p.outletId, p.outlet, p.name, stateLabel[p.state] ?? p.state, p.scheduledDate, p.lines,
-      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run, requestedBy: p.requestedBy, from: from, note: p.note, urgent: p.urgent);
+      dateDone: p.dateDone, receiptName: p.receiptName, rootName: p.rootName, tripNo: p.tripNo, run: p.run, requestedBy: p.requestedBy, from: from, note: p.note, urgent: p.urgent, closed: closedOf(p.origin));
   factory Src.c(Chain c, {String from = ''}) =>
       Src(c.outletId, c.outlet, c.name, c.state, c.scheduledDate, c.lines, dateDone: c.dateDone ?? '', requestedBy: c.requestedBy, from: from, note: c.note, urgent: c.urgent);
 }
@@ -385,6 +387,12 @@ Report dispatch(List<Src> ps, String per, String company, {String driver = '', S
       ('Receipt ref', picks.map((p) => p.receiptName.isEmpty ? '-' : p.receiptName).join(', ')),
       ('Issued', picks.map((p) => fmtDt(p.dateDone)).join(', ')),
     ];
+    final closedNames = {
+      for (final p in picks)
+        for (final l in p.lines)
+          if (p.closed.contains(l.productId)) '${_item(l)} ${_q((l.requested - l.issued).clamp(0, double.infinity))} ${l.uom}'
+    };
+    if (closedNames.isNotEmpty) meta.add(('Closed short', closedNames.join(', ')));
     sections.add(Section('DELIVER TO: ${picks.first.outlet}', cols, rows,
         total: total, meta: meta, pageBreak: sections.isNotEmpty, cutAfter: true,
         signatures: ['Store keeper', 'Driver', 'Shop received by']));

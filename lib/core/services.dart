@@ -113,8 +113,15 @@ final _runRe = RegExp(r'\|RUN=(\d+)');
 String? issuedAtOf(dynamic origin) => _issRe.firstMatch(str(origin))?.group(1);
 int? issuedRunOf(dynamic origin) => int.tryParse(_runRe.firstMatch(str(origin))?.group(1) ?? '');
 bool keepBalanceOf(dynamic origin) => !str(origin).contains('|BAL=close');
-String stripIssue(dynamic origin) =>
-    str(origin).replaceAll(_issRe, '').replaceAll(_runRe, '').replaceAll(RegExp(r'\|BAL=(keep|close)'), '');
+final _closeRe = RegExp(r'\|CLOSE=([0-9.]*)');
+/// Products closed short on this trip (their balance is not kept), from "|CLOSE=12.45".
+Set<int> closedOf(dynamic origin) =>
+    {for (final x in (_closeRe.firstMatch(str(origin))?.group(1) ?? '').split('.')) if (int.tryParse(x) != null) int.parse(x)};
+String stripIssue(dynamic origin) => str(origin)
+    .replaceAll(_issRe, '')
+    .replaceAll(_runRe, '')
+    .replaceAll(RegExp(r'\|BAL=(keep|close)'), '')
+    .replaceAll(_closeRe, '');
 
 /// 'SR/12/Shop A' -> (12, 'Shop A', null); 'SRR/12/WH/INT/00005/R2' -> (12, 'WH/INT/00005', 2)
 (int?, String, int?) parseOrigin(dynamic origin) {
@@ -293,7 +300,9 @@ class Service {
   Picking? owedPart(Picking p) {
     if (!p.awaitingShop || !keepBalanceOf(p.origin)) return null;
     final lines = <Line>[];
+    final closed = closedOf(p.origin);
     for (final l in p.lines) {
+      if (closed.contains(l.productId)) continue; // closed short: not owed
       final owed = l.requested - l.issued;
       if (owed > 0) lines.add(l.copyEmpty()..requested = owed..allDemand = owed);
     }
@@ -1156,7 +1165,9 @@ class Service {
           c.requested += ln.requested;
           c.issued += ln.issued;
           if (ln.issued > 0) c.trips.add((p.name, ln.issued));
-          if (keepBalanceOf(p.origin)) c.pending += (ln.requested - ln.issued).clamp(0, double.infinity).toDouble();
+          if (keepBalanceOf(p.origin) && !closedOf(p.origin).contains(ln.productId)) {
+            c.pending += (ln.requested - ln.issued).clamp(0, double.infinity).toDouble();
+          }
         } else if (openStates.contains(p.state) || p.state == 'draft') {
           c.requested += ln.requested;
           c.pending += ln.requested; // draft / sent / open: not delivered yet, not short
@@ -1231,7 +1242,7 @@ class Service {
 
   // ---------------------------------------------------------------- ISSUE
   /// button_validate + answer Odoo's backorder question (keep balance or cancel it).
-  Future<void> _runValidate(int pickingId, {bool keepBalance = false}) async {
+  Future<void> _runValidate(int pickingId, {bool keepBalance = false, Set<int> closeProducts = const {}}) async {
     dynamic res = await c.execute('stock.picking', 'button_validate', [[pickingId]]);
     var guard = 0;
     while (res is Map && res['res_model'] != null && guard < 4) {
@@ -1247,12 +1258,31 @@ class Service {
     }
     final st = (await c.read('stock.picking', [pickingId], ['state'])).first['state'];
     if (st != 'done') throw AppError('Odoo did not complete the transfer (state: $st).');
+    if (keepBalance && closeProducts.isNotEmpty) await _closeInBackorder(pickingId, closeProducts);
+  }
+
+  /// Balance kept for some products only: the closed products' remaining lines leave the balance
+  /// (next trip) and are cancelled in a separate transfer, so their shortage stays on record.
+  Future<void> _closeInBackorder(int pickingId, Set<int> closeProducts) async {
+    final bo = await c.searchRead('stock.picking', [['backorder_id', '=', pickingId], ['state', 'in', openStates]], ['id'], limit: 1);
+    if (bo.isEmpty) return;
+    final boId = bo.first['id'] as int;
+    final moves = await c.searchRead('stock.move', [['picking_id', '=', boId], ['state', 'not in', ['done', 'cancel']]], ['id', 'product_id']);
+    final close = [for (final m in moves) if (closeProducts.contains(m2oId(m['product_id']))) m['id'] as int];
+    if (close.isEmpty) return;
+    if (close.length == moves.length) {
+      await c.execute('stock.picking', 'action_cancel', [[boId]]);
+      return;
+    }
+    final cid = await c.execute('stock.picking', 'copy', [boId], {'default': {'move_ids': [], 'backorder_id': pickingId}}) as int;
+    await c.write('stock.move', close, {'picking_id': cid});
+    await c.execute('stock.picking', 'action_cancel', [[cid]]);
   }
 
   /// One trip. issued = {productId: qty}; extra = products not on the request.
   /// Returns (receipt id, open balance id or null).
   Future<(int?, int?)> issue(int pickingId, Map<int, double> issued,
-      {List<(Rec, double)> extra = const [], bool keepBalance = true, int run = 1}) async {
+      {List<(Rec, double)> extra = const [], bool keepBalance = true, int run = 1, Set<int> closeProducts = const {}}) async {
     final pk = await request(pickingId);
     if (pk == null) throw AppError('Request not found.');
     if (pk.state == 'draft') throw AppError('This request is still a draft at the outlet (not accepted yet).');
@@ -1265,10 +1295,11 @@ class Service {
       // The shop validates when the goods arrive (Receiving -> Accept); remember this trip on the request.
       final o = stripIssue((await c.read('stock.picking', [pickingId], ['origin'])).first['origin']);
       await c.write('stock.picking', [pickingId],
-          {'origin': '$o|ISSUED@${nowUtc()}|RUN=$run|BAL=${keepBalance ? 'keep' : 'close'}'});
+          {'origin': '$o|ISSUED@${nowUtc()}|RUN=$run|BAL=${keepBalance ? 'keep' : 'close'}'
+              '${keepBalance && closeProducts.isNotEmpty ? '|CLOSE=${closeProducts.join('.')}' : ''}'});
       return (null, null);
     }
-    await _runValidate(pickingId, keepBalance: keepBalance);
+    await _runValidate(pickingId, keepBalance: keepBalance, closeProducts: closeProducts);
     final rid = await ensureReceipt(pickingId, run: run);
     final bo = await c.searchRead('stock.picking', [['backorder_id', '=', pickingId], ['state', 'in', openStates]], ['id'], limit: 1);
     return (rid, bo.isEmpty ? null : bo.first['id'] as int);
@@ -1430,7 +1461,7 @@ class Service {
       final pk = (await c.read('stock.picking', [receiptId], ['state', 'origin'])).first;
       if (pk['state'] == 'done') throw AppError('Already received.');
       if (issuedAtOf(pk['origin']) == null) throw AppError('The store has not sent this request yet.');
-      await _runValidate(receiptId, keepBalance: keepBalanceOf(pk['origin']));
+      await _runValidate(receiptId, keepBalance: keepBalanceOf(pk['origin']), closeProducts: closedOf(pk['origin']));
       // The balance (next trip) is a fresh request again: drop the trip markers Odoo copied onto it.
       for (final bo in await c.searchRead('stock.picking', [['backorder_id', '=', receiptId]], ['id', 'origin'])) {
         await c.write('stock.picking', [bo['id'] as int], {'origin': stripIssue(bo['origin'])});
