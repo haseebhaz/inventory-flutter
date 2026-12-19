@@ -122,4 +122,10 @@ void main() {
     expect(s.contains('ISSUED'), false);
     expect(parseOrigin(o).$1, 12);
   });
+
+  test('lines grouped by category, own order kept inside each category', () {
+    Line l(int id, String name, String dept) => Line(id, {'id': id, 'name': name}, 'C$id', '', name, 'EA', dept);
+    final out = byDepartment([l(1, 'Kunafa', 'Sweets'), l(2, 'Bread', 'Bakery'), l(3, 'Basbousa', 'Sweets'), l(4, 'Bun', 'Bakery'), l(5, 'Misc', '')]);
+    expect([for (final x in out) x.name], ['Bread', 'Bun', 'Kunafa', 'Basbousa', 'Misc']);
+  });
 }

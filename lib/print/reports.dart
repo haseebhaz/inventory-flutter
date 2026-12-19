@@ -126,6 +126,16 @@ List<_Tot> _productTotals(List<Src> ps, {bool byIssued = false}) {
 
 String _item(Line l) => pname(l.product);
 
+/// Lines sorted by category (department), keeping their own order inside each category.
+List<Line> byDepartment(List<Line> lines) {
+  final order = <String>[];
+  for (final l in lines) {
+    if (!order.contains(l.department)) order.add(l.department);
+  }
+  order.sort((a, b) => a.isEmpty ? 1 : b.isEmpty ? -1 : a.toLowerCase().compareTo(b.toLowerCase()));
+  return [for (final d in order) ...lines.where((l) => l.department == d)];
+}
+
 /// Category-wise: a bold category heading before each group of products (items already sorted by category).
 List<RRow> _byCat<T>(Iterable<T> items, String Function(T) cat, RRow Function(T) row) {
   final out = <RRow>[];
@@ -498,9 +508,19 @@ Report requestReview(String outlet, String required, String note, List<(Map<Stri
 }
 
 Report receiptNote(Picking rc, String company) {
-  const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5), Col('Qty', right: true, width: 8)];
-  final rows = [for (final l in rc.lines) RRow([l.code, _item(l), l.uom, _q(l.requested)])];
-  final total = ['', 'TOTAL', '', _q(_sum(rc.lines.map((l) => l.requested)))];
+  const cols = [Col('Code', width: 6, a4Only: true), Col('Product'), Col('UoM', width: 5),
+    Col('Req', right: true, width: 6), Col('Issued', right: true, width: 7)];
+  final closed = closedOf(rc.origin);
+  // grouped under category headings; the delivery's own order is kept inside each category
+  final ls = byDepartment(rc.lines);
+  final rows = _byCat(ls, (l) => l.department, (l) => RRow([
+        l.code,
+        '${_item(l)}${closed.contains(l.productId) && l.asked > l.requested ? ' (closed short)' : ''}',
+        l.uom,
+        l.asked > 0 ? _q(l.asked) : '-',
+        _q(l.requested)
+      ]));
+  final total = ['', 'TOTAL (${rc.lines.length} items)', '', _q(_sum(rc.lines.map((l) => l.asked))), _q(_sum(rc.lines.map((l) => l.requested)))];
   return Report('GOODS RECEIVED NOTE', [
     ('Shop', rc.outlet), ('Receipt', rc.name), ('Issue ref', rc.ref), ('Status', rc.state == 'done' ? 'Received' : 'Pending'),
   ], [Section('', cols, rows, total: total, signatures: ['Received by'])], company: company);

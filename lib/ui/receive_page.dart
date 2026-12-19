@@ -114,6 +114,19 @@ class _ReceivePageState extends State<ReceivePage> {
     final shortLines = p.lines.where(isShort).toList();
     final shortTotal = shortLines.fold<double>(0, (a, l) => a + l.asked - l.requested);
     final units = {for (final l in shortLines) l.uom};
+    // category headings (null entries) before each group, like Issue and Request
+    final grouped = <Line?>[];
+    final heads = <int, String>{};
+    String? lastCat;
+    for (final l in rp.byDepartment(p.lines)) {
+      final cat = l.department.trim().isEmpty ? 'No category' : l.department.trim();
+      if (cat != lastCat) {
+        heads[grouped.length] = '▸ ${cat.toUpperCase()}';
+        grouped.add(null);
+        lastCat = cat;
+      }
+      grouped.add(l);
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(sentMode ? '${p.name} to ${p.outlet} - ${p.state == 'done' ? 'received' : 'waiting for ${p.outlet}'}'
           : '${p.name} from ${s.sourceOf(p)} - ${rcvStateLabel[p.state]}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
@@ -132,15 +145,18 @@ class _ReceivePageState extends State<ReceivePage> {
           child: SimpleTable(
               const [TCol('Product', flex: 6), TCol('UoM', flex: 2), TCol('Requested', flex: 3, right: true), TCol('Issued', flex: 3, right: true)],
               [
-                for (final l in p.lines)
-                  [
-                    '${pname(l.product)}${closedOf(p.origin).contains(l.productId) && isShort(l) ? '  · closed short' : ''}',
-                    l.uom,
-                    l.asked > 0 ? fmtQty(l.asked) : '-',
-                    fmtQty(l.requested)
-                  ]
+                for (var i = 0; i < grouped.length; i++)
+                  if (grouped[i] == null)
+                    [heads[i] ?? '']
+                  else
+                    [
+                      '${pname(grouped[i]!.product)}${closedOf(p.origin).contains(grouped[i]!.productId) && isShort(grouped[i]!) ? '  · closed short' : ''}',
+                      grouped[i]!.uom,
+                      grouped[i]!.asked > 0 ? fmtQty(grouped[i]!.asked) : '-',
+                      fmtQty(grouped[i]!.requested)
+                    ]
               ],
-              colors: [for (final l in p.lines) isShort(l) ? const Color(0xFFFFF1D6) : null])),
+              colors: [for (final l in grouped) l == null ? const Color(0xFFE8ECF4) : (isShort(l) ? const Color(0xFFFFF1D6) : null)])),
       const SizedBox(height: 6),
       Row(children: [
         OutlinedButton.icon(
