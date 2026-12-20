@@ -61,3 +61,36 @@ String? sendRawWindows(String printerName, Uint8List data) {
   });
   return err;
 }
+
+/// ESC/POS bytes straight to a network receipt printer (raw TCP, usually port 9100, e.g. Epson TM-T20III).
+/// Returns null when sent, or a message for the user.
+Future<String?> sendNetwork(String host, int port, Uint8List data) async {
+  Socket? s;
+  try {
+    s = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
+    s.add(data);
+    await s.flush();
+    // give the printer a moment to take the job before closing
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    return null;
+  } on SocketException catch (e) {
+    return 'Printer $host:$port not reachable - check it is switched on and on the same network as this device.\n(${e.osError?.message ?? e.message})';
+  } catch (e) {
+    return 'Could not print to $host:$port: $e';
+  } finally {
+    try {
+      await s?.close();
+    } catch (_) {}
+  }
+}
+
+/// Is the network printer answering? (connect only, prints nothing)
+Future<String?> checkNetwork(String host, int port) async {
+  try {
+    final s = await Socket.connect(host, port, timeout: const Duration(seconds: 4));
+    await s.close();
+    return null;
+  } catch (e) {
+    return 'Printer $host:$port not reachable - check it is switched on and on the same network as this device.';
+  }
+}

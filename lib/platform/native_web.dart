@@ -16,3 +16,7 @@ Future<String> saveAndOpen(String name, Uint8List bytes, String mime) async {
   await XFile.fromData(bytes, name: name, mimeType: mime).saveTo(name);
   return name;
 }
+
+Future<String?> sendNetwork(String host, int port, Uint8List data) async =>
+    'A browser cannot print to a network printer directly. Use the Windows or Android app, or the print window.';
+Future<String?> checkNetwork(String host, int port) async => 'Not available in the browser.';

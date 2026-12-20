@@ -168,6 +168,47 @@ class _SettingsPageState extends State<SettingsPage> {
     if (mounted) Navigator.pop(context);
   }
 
+  /// Network receipt printer: IP, port 9100, and a connection check (prints nothing).
+  Widget _netFields() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            flex: 2,
+            child: TextFormField(
+              initialValue: str(pc['net_ip']),
+              decoration: const InputDecoration(labelText: 'Printer IP address', hintText: '192.168.1.50'),
+              keyboardType: TextInputType.number,
+              onChanged: (v) => pc['net_ip'] = v.trim(),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextFormField(
+              initialValue: '${(pc['net_port'] as num?)?.toInt() ?? 9100}',
+              decoration: const InputDecoration(labelText: 'Port'),
+              keyboardType: TextInputType.number,
+              onChanged: (v) => pc['net_port'] = int.tryParse(v.trim()) ?? 9100,
+            ),
+          ),
+          const SizedBox(width: 10),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.lan_outlined),
+            label: const Text('Check connection'),
+            onPressed: () async {
+              final err = await prn.checkNetworkPrinter(pc);
+              if (!mounted) return;
+              toast(context, err ?? 'Printer found at ${str(pc['net_ip'])}:${(pc['net_port'] as num?)?.toInt() ?? 9100}.');
+            },
+          ),
+        ]),
+        const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+                'This device and the printer must be on the same network. Give the printer a fixed IP (router reservation). '
+                'To see its IP: hold Feed while switching the printer on - it prints a status sheet. '
+                'Arabic names: choose ESC/POS mode Image below.',
+                style: TextStyle(color: Brand.muted, fontSize: 12))),
+      ]);
+
   @override
   Widget build(BuildContext context) {
     final blocked = direct ? <dynamic>{} : {c['store_location_id'], c['transit_location_id']};
@@ -455,11 +496,15 @@ class _SettingsPageState extends State<SettingsPage> {
                     _dd<String>('80mm thermal method', str(pc['thermal_method']) == 'bluetooth' ? 'windows' : str(pc['thermal_method']), const [
                       ('windows', 'Windows printer driver (graphics)'),
                       ('raw', 'ESC/POS RAW to Windows printer (USB, or Bluetooth on a COM port)'),
+                      ('network', 'Network printer (IP) - ESC/POS, e.g. Epson TM-T20III'),
                     ], (v) => setState(() => pc['thermal_method'] = v)),
                     const SizedBox(height: 12),
-                    _dd<String>('Thermal printer', str(pc['thermal_printer']), [('', ''), for (final p in printers) (p, p)],
-                        (v) => setState(() => pc['thermal_printer'] = v ?? '')),
-                    if (str(pc['thermal_method']) != 'raw')
+                    if (str(pc['thermal_method']) == 'network')
+                      _netFields()
+                    else
+                      _dd<String>('Thermal printer', str(pc['thermal_printer']), [('', ''), for (final p in printers) (p, p)],
+                          (v) => setState(() => pc['thermal_printer'] = v ?? '')),
+                    if (str(pc['thermal_method']) != 'raw' && str(pc['thermal_method']) != 'network')
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('80mm: open the Windows print dialog'),
@@ -474,8 +519,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                   if (prn.isAndroid) ...[
                     _dd<String>('Thermal print method',
-                        ['android_print', 'share_app'].contains(str(pc['thermal_method'])) ? str(pc['thermal_method']) : 'bluetooth', const [
+                        ['android_print', 'share_app', 'network'].contains(str(pc['thermal_method'])) ? str(pc['thermal_method']) : 'bluetooth', const [
                       ('bluetooth', 'Bluetooth direct (ESC/POS, fastest)'),
+                      ('network', 'Network printer (IP) - ESC/POS, e.g. Epson TM-T20III'),
                       ('share_app', "Send to the printer's app (e.g. Bixolon mPrint)"),
                       ('android_print', "Phone's print service (printer's own Android plugin, e.g. Mopria)"),
                     ], (v) => setState(() => pc['thermal_method'] = v)),
@@ -493,7 +539,9 @@ class _SettingsPageState extends State<SettingsPage> {
                               'The slip is made at the paper width below and goes to Android\'s print screen: choose the printer there. '
                               'Install the printer maker\'s print service from Play Store (Bixolon: "BIXOLON Print Service").',
                               style: TextStyle(color: Brand.muted, fontSize: 12))),
+                    if (str(pc['thermal_method']) == 'network') ...[const SizedBox(height: 12), _netFields()],
                     const SizedBox(height: 12),
+                    if (str(pc['thermal_method']) != 'network')
                     _dd<String>('Bluetooth thermal printer', str(pc['bt_address']), [for (final (n, a) in bt) (a, '$n  ($a)')], (v) {
                       setState(() {
                         pc['bt_address'] = v ?? '';

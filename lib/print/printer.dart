@@ -57,6 +57,10 @@ Future<Uint8List> escposBytes(Report r, Map<String, dynamic> pc) async {
   return escposText(r, chars: (pc['chars_per_line'] as num?)?.toInt() ?? 48, cut: cut);
 }
 
+/// Is the network printer reachable? null = yes, else a message.
+Future<String?> checkNetworkPrinter(Map<String, dynamic> pc) =>
+    native.checkNetwork('${pc['net_ip'] ?? ''}'.trim(), (pc['net_port'] as num?)?.toInt() ?? 9100);
+
 /// Thermal 80mm with the method chosen in Printer settings.
 Future<void> printThermal(Report r, Map<String, dynamic> pc) async {
   final method = '${pc['thermal_method'] ?? (isAndroid ? 'bluetooth' : 'windows')}';
@@ -64,6 +68,13 @@ Future<void> printThermal(Report r, Map<String, dynamic> pc) async {
     // Browser: the 80mm PDF goes to the print window; choose the thermal printer there.
     final pdf = await pdfRoll(r, paperMm: (pc['paper_mm'] as num?)?.toDouble() ?? 80);
     await Printing.layoutPdf(onLayout: (_) async => pdf, name: r.title);
+    return;
+  }
+  if (method == 'network') {
+    final ip = '${pc['net_ip'] ?? ''}'.trim();
+    if (ip.isEmpty) throw PrintError('Enter the network printer\'s IP address in Settings > Printers.');
+    final err = await native.sendNetwork(ip, (pc['net_port'] as num?)?.toInt() ?? 9100, await escposBytes(r, pc));
+    if (err != null) throw PrintError(err);
     return;
   }
   if (isAndroid && method == 'share_app') {
