@@ -262,8 +262,16 @@ Report pickingList(List<Src> ps, String fmt, String per, String company, [Set<St
   }
   final shopIds = byShop.keys.toList()..sort((a, b) => byShop[a]!.first.outlet.compareTo(byShop[b]!.first.outlet));
   final box = fmt == 'a4' ? '\u2610' : '[ ]';
-  const cols = [Col('Product'), Col('Variant', width: 10), Col('Demand', right: true, width: 7),
-    Col('Picked', right: true, width: 8), Col('Tick', width: 4), Col('UoM', width: 5)];
+  // Variant only when some product has one; order: Product, UoM, Demand, Picked, Tick
+  final withVariant = ps.any((p) => p.lines.any((l) => l.requested > 0 && l.variant.trim().isNotEmpty));
+  final cols = [
+    const Col('Product'),
+    if (withVariant) const Col('Variant', width: 10),
+    const Col('UoM', width: 5),
+    const Col('Demand', right: true, width: 7),
+    const Col('Picked', right: true, width: 7),
+    const Col('Tick', width: 4),
+  ];
   final sections = <Section>[];
   for (final sid in shopIds) {
     final reqs = byShop[sid]!;
@@ -283,10 +291,10 @@ Report pickingList(List<Src> ps, String fmt, String per, String company, [Set<St
     }
     final rows = <RRow>[];
     for (final d in byDept.keys.toList()..sort()) {
-      rows.add(RRow([d, '', '', '', '', ''], head: true));
+      rows.add(RRow([d, for (var i = 1; i < cols.length; i++) ''], head: true));
       final items = byDept[d]!..sort((a, b) => a.$1.name.toLowerCase().compareTo(b.$1.name.toLowerCase()));
       for (final (l, q) in items) {
-        rows.add(RRow([l.name, l.variant, _q(q), '', box, l.uom]));
+        rows.add(RRow([l.name, if (withVariant) l.variant, l.uom, _q(q), '', box]));
       }
     }
     sections.add(Section('SHOP: ${reqs.first.outlet}', cols, rows,

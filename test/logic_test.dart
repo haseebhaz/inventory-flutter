@@ -128,4 +128,10 @@ void main() {
     final out = byDepartment([l(1, 'Kunafa', 'Sweets'), l(2, 'Bread', 'Bakery'), l(3, 'Basbousa', 'Sweets'), l(4, 'Bun', 'Bakery'), l(5, 'Misc', '')]);
     expect([for (final x in out) x.name], ['Bread', 'Bun', 'Kunafa', 'Basbousa', 'Misc']);
   });
+
+  test('picking list: no Variant column when no product has a variant; columns in order', () {
+    final a = Line(1, {'id': 1, 'name': 'Plum Cake 1kg'}, 'P1', '', 'Plum Cake 1kg', 'EA', 'Healthy and Premium')..requested = 70;
+    final r = pickingList([Src(1, 'CB Quisais', 'CBQ/INT/00323', 'Accepted', '2026-12-24 00:00:00', [a])], 'thermal', '24-12-2026', 'Carawan');
+    expect([for (final c in r.sections.first.columns) c.label], ['Product', 'UoM', 'Demand', 'Picked', 'Tick']);
+  });
 }
