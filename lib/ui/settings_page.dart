@@ -311,6 +311,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       style: TextStyle(color: Brand.muted, fontSize: 12)),
                   for (final l in locs)
                     if (l['usage'] == 'internal')
+                      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       CheckboxListTile(
                         dense: true,
                         enabled: !blocked.contains(l['id']),
@@ -343,8 +344,16 @@ class _SettingsPageState extends State<SettingsPage> {
                         subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(str(l['complete_name']) +
                               (direct ? '' : l['id'] == c['store_location_id'] ? '   (central store)' : l['id'] == c['transit_location_id'] ? '   (transit)' : '')),
+                        ]),
+                      ),
                           if (direct && chosen.containsKey(l['id']))
-                            DropdownButton<int>(
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 56, 0),
+                              child: ptypes.isEmpty
+                                  ? const Text('No operation types found in Odoo for this user - it needs Inventory rights in this company. '
+                                      'Or set the shops once on the main store PC and press "Save for all devices".',
+                                      style: TextStyle(color: Brand.red, fontSize: 12.5))
+                                  : DropdownButton<int>(
                               isExpanded: true,
                               hint: const Text('Choose this shop\'s request operation type', style: TextStyle(color: Brand.red)),
                               value: ptypes.any((p) => p['id'] == otype[l['id']]) ? otype[l['id']] : null,
@@ -353,18 +362,17 @@ class _SettingsPageState extends State<SettingsPage> {
                                   DropdownMenuItem(value: p['id'] as int, child: Text(str(p['display_name']), overflow: TextOverflow.ellipsis)),
                               ],
                               onChanged: (v) => setState(() => otype[l['id'] as int] = v),
-                            ),
+                            )),
                           if (direct && chosen.containsKey(l['id']) && _typeProblem(l['id'] as int) != null)
                             Padding(
-                              padding: const EdgeInsets.only(top: 2, bottom: 4),
+                              padding: const EdgeInsets.fromLTRB(16, 2, 56, 4),
                               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                 const Icon(Icons.warning_amber_rounded, color: Brand.red, size: 18),
                                 const SizedBox(width: 4),
                                 Expanded(child: Text(_typeProblem(l['id'] as int)!, style: const TextStyle(color: Brand.red, fontSize: 12.5))),
                               ]),
                             ),
-                        ]),
-                      ),
+                      ]),
                   const SizedBox(height: 16),
                   const Text('Expired report (scrap)', style: TextStyle(fontWeight: FontWeight.w600)),
                   const Text('Expired products are moved to the scrap location by the other app; the Expired page reports those moves.',
