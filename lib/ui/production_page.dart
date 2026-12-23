@@ -397,7 +397,7 @@ class _ProductionPageState extends State<ProductionPage> {
     return n.startsWith('VWH');
   }
 
-  String _short(String name) {
+  String _shortShop(String name) {
     final m = shopShortNameMap();
     final k = name.trim().toLowerCase();
     if (m.containsKey(k)) return m[k]!;
@@ -460,7 +460,7 @@ class _ProductionPageState extends State<ProductionPage> {
                 return CircleAvatar(
                     radius: 16,
                     backgroundColor: cols[i % cols.length],
-                    child: Text(_short(name), style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w600)));
+                    child: Text(_shortShop(name), style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w600)));
               }
 
               Widget item(Map o, int i, {bool van = false}) {
@@ -706,9 +706,9 @@ class _ProductionPageState extends State<ProductionPage> {
     final shopCols = shopNames.keys.where((x) => !_isVan(x)).toList()..sort((a, b) => shopNames[a]!.compareTo(shopNames[b]!));
     final vanCols = shopNames.keys.where(_isVan).toList()..sort((a, b) => shopNames[a]!.compareTo(shopNames[b]!));
     final cols = <(String, List<int?>)>[
-      for (final x in shopCols) (_short(shopNames[x]!), [x]),
+      for (final x in shopCols) (_shortShop(shopNames[x]!), [x]),
       if (vanCols.isNotEmpty && !_vansOpen) ('Vans', vanCols),
-      if (_vansOpen) for (final x in vanCols) (_short(shopNames[x]!), [x]),
+      if (_vansOpen) for (final x in vanCols) (_shortShop(shopNames[x]!), [x]),
     ];
     const prodW = 260.0, uomW = 56.0, colW = 66.0, totW = 82.0;
     Widget sideLabel(String t) => Padding(
@@ -944,8 +944,8 @@ class _ProductionPageState extends State<ProductionPage> {
               Text(pname(e.$1.product), style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: _ink)),
               const SizedBox(height: 5),
               Wrap(spacing: 4, runSpacing: 4, children: [
-                for (final x in shopsQ) tag(_short(shopNames[x] ?? '?'), e.$2[x]!),
-                if (vans.isNotEmpty) tag(vans.length == 1 ? _short(shopNames[vans.first] ?? 'Van') : 'Vans (${vans.length})', vanQ),
+                for (final x in shopsQ) tag(_shortShop(shopNames[x] ?? '?'), e.$2[x]!),
+                if (vans.isNotEmpty) tag(vans.length == 1 ? _shortShop(shopNames[vans.first] ?? 'Van') : 'Vans (${vans.length})', vanQ),
               ]),
             ]),
           ),
