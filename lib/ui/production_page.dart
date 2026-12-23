@@ -384,10 +384,308 @@ class _ProductionPageState extends State<ProductionPage> {
     if (b != null) viewReport(context, b);
   }
 
+  // ============================================================ look (Production page only)
+  // warm Carawan colours: maroon header / side panel, cream page, white cards
+  static const _maroon = Color(0xFF7A1E2B), _cream = Color(0xFFFBF5EC), _ink = Color(0xFF2B1A12);
+  static const _line = Color(0xFFEFE3D3), _tag = Color(0xFFF6ECDF), _soft = Color(0xFF8A6B55), _red = Color(0xFFE8344E);
+  static const _onMaroon = Color(0xFFFFF3E6);
+
+  /// VWH... locations are van sales warehouses.
+  bool _isVan(int? id) {
+    final o = s.outlets().where((o) => o['location_id'] == id).firstOrNull;
+    final n = str(o?['name']).trim().toUpperCase();
+    return n.startsWith('VWH');
+  }
+
+  String _short(String name) {
+    final m = shopShortNameMap();
+    final k = name.trim().toLowerCase();
+    if (m.containsKey(k)) return m[k]!;
+    return name.length <= 5 ? name : name.substring(0, 5);
+  }
+
+  IconData _deptIcon(String d) {
+    final x = d.toLowerCase();
+    if (x.contains('bread') || x.contains('bak') || x.contains('bun')) return Icons.bakery_dining;
+    if (x.contains('cake') || x.contains('premium') || x.contains('healthy')) return Icons.cake_outlined;
+    if (x.contains('sweet') || x.contains('kunafa')) return Icons.icecream_outlined;
+    if (x.contains('fatayer') || x.contains('pizza') || x.contains('savo')) return Icons.local_pizza_outlined;
+    if (x.contains('sandw') || x.contains('kitchen')) return Icons.lunch_dining_outlined;
+    return Icons.category_outlined;
+  }
+
+  static const _wd = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  static const _mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  String get _range => dateOnly(from) == dateOnly(to)
+      ? '${from.day} ${_mo[from.month - 1]}'
+      : from.month == to.month
+          ? '${from.day}–${to.day} ${_mo[to.month - 1]}'
+          : '${from.day} ${_mo[from.month - 1]} – ${to.day} ${_mo[to.month - 1]}';
+
+  Future<void> _pickRange() async {
+    final r = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2024),
+        lastDate: DateTime.now().add(const Duration(days: 365)),
+        initialDateRange: DateTimeRange(start: dateOnly(from), end: dateOnly(to)));
+    if (r == null) return;
+    setState(() {
+      from = r.start;
+      to = r.end;
+      _datesSet = true;
+    });
+    load();
+  }
+
+  int get _nShops => shops.where((x) => !_isVan(x)).length;
+  int get _nVans => shops.where(_isVan).length;
+  String get _shopsText => '$_nShops shop${_nShops == 1 ? '' : 's'}${_nVans > 0 ? ' · $_nVans van${_nVans == 1 ? '' : 's'}' : ''}';
+
+  /// Full-screen (phone) / dialog (Windows) shop picker: search, quick choices, Shops and Van sales groups.
+  Future<void> _pickShops() async {
+    final all = s.outlets();
+    final sel = {...shops};
+    final q = TextEditingController();
+    var vansOpen = false;
+    final phone = !isWide(context);
+    final res = await showDialog<Set<int>>(
+        context: context,
+        builder: (c) => StatefulBuilder(builder: (c, set) {
+              final f = q.text.trim().toLowerCase();
+              bool match(Map o) => f.isEmpty || str(o['name']).toLowerCase().contains(f);
+              final shopsL = [for (final o in all) if (!_isVan(o['location_id'] as int) && match(o)) o];
+              final vansL = [for (final o in all) if (_isVan(o['location_id'] as int) && match(o)) o];
+              Widget avatar(String name, int i) {
+                const cols = [Color(0xFF7A1E2B), Color(0xFF0F6E56), Color(0xFF854F0B), Color(0xFF3C3489), Color(0xFF185FA5), Color(0xFF993556)];
+                return CircleAvatar(
+                    radius: 16,
+                    backgroundColor: cols[i % cols.length],
+                    child: Text(_short(name), style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w600)));
+              }
+
+              Widget item(Map o, int i, {bool van = false}) {
+                final id = o['location_id'] as int;
+                return InkWell(
+                  onTap: () => set(() => sel.contains(id) ? sel.remove(id) : sel.add(id)),
+                  child: Container(
+                    decoration: const BoxDecoration(border: Border(top: BorderSide(color: _line))),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Row(children: [
+                      van ? const CircleAvatar(radius: 16, backgroundColor: _tag, child: Icon(Icons.local_shipping_outlined, size: 18, color: _maroon)) : avatar(str(o['name']), i),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(str(o['name']), style: const TextStyle(color: _ink))),
+                      Switch(value: sel.contains(id), activeTrackColor: _maroon, onChanged: (v) => set(() => v ? sel.add(id) : sel.remove(id))),
+                    ]),
+                  ),
+                );
+              }
+
+              Widget group(String title, IconData icon, List<Map> items, {bool van = false}) {
+                final ids = [for (final o in items) o['location_id'] as int];
+                final on = ids.isNotEmpty && ids.every(sel.contains);
+                return Container(
+                  margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: _line)),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(children: [
+                    Container(
+                      color: _tag,
+                      padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+                      child: Row(children: [
+                        Icon(icon, size: 18, color: _maroon),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text('$title · ${items.length}', style: const TextStyle(fontWeight: FontWeight.w600, color: _ink))),
+                        if (van)
+                          IconButton(
+                              tooltip: vansOpen ? 'Hide vans' : 'Show vans',
+                              icon: Icon(vansOpen ? Icons.expand_less : Icons.expand_more, color: _soft),
+                              onPressed: () => set(() => vansOpen = !vansOpen)),
+                        Switch(value: on, activeTrackColor: _maroon, onChanged: (v) => set(() => v ? sel.addAll(ids) : sel.removeAll(ids))),
+                      ]),
+                    ),
+                    if (!van || vansOpen || f.isNotEmpty)
+                      for (var i = 0; i < items.length; i++) item(items[i], i, van: van),
+                  ]),
+                );
+              }
+
+              Widget quick(String t, VoidCallback go) => Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ActionChip(
+                        label: Text(t),
+                        backgroundColor: Colors.white,
+                        side: const BorderSide(color: _line),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        onPressed: () => set(go)),
+                  );
+              final body = Container(
+                color: _cream,
+                child: Column(children: [
+                  Container(
+                    color: _maroon,
+                    padding: EdgeInsets.fromLTRB(16, phone ? MediaQuery.paddingOf(c).top + 10 : 14, 8, 12),
+                    child: Row(children: [
+                      Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('Shops and vans', style: TextStyle(color: _onMaroon, fontSize: 18, fontWeight: FontWeight.w600)),
+                        Text('${sel.length} of ${all.length} selected', style: const TextStyle(color: _onMaroon, fontSize: 12)),
+                      ])),
+                      IconButton(icon: const Icon(Icons.close, color: _onMaroon), onPressed: () => Navigator.pop(c)),
+                    ]),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+                    child: TextField(
+                      controller: q,
+                      onChanged: (_) => set(() {}),
+                      decoration: InputDecoration(
+                          hintText: 'Search shop or van',
+                          prefixIcon: const Icon(Icons.search),
+                          filled: true,
+                          fillColor: Colors.white,
+                          isDense: true,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: _line))),
+                    ),
+                  ),
+                  SizedBox(
+                    height: 40,
+                    child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+                      quick('Select all', () => sel.addAll(all.map((o) => o['location_id'] as int))),
+                      quick('None', sel.clear),
+                      quick('Only shops', () => sel
+                        ..clear()
+                        ..addAll([for (final o in all) if (!_isVan(o['location_id'] as int)) o['location_id'] as int])),
+                      quick('Only vans', () => sel
+                        ..clear()
+                        ..addAll([for (final o in all) if (_isVan(o['location_id'] as int)) o['location_id'] as int])),
+                    ]),
+                  ),
+                  Expanded(
+                    child: ListView(padding: const EdgeInsets.only(bottom: 12), children: [
+                      if (shopsL.isNotEmpty) group('Shops', Icons.storefront_outlined, shopsL),
+                      if (vansL.isNotEmpty) group('Van sales', Icons.local_shipping_outlined, vansL, van: true),
+                    ]),
+                  ),
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: _red, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                          onPressed: sel.isEmpty ? null : () => Navigator.pop(c, sel),
+                          child: Text('Apply · ${sel.length} selected', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+              );
+              return phone
+                  ? Dialog.fullscreen(child: body)
+                  : Dialog(
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                      child: SizedBox(width: 480, height: 640, child: body));
+            }));
+    q.dispose();
+    if (res == null || !mounted) return;
+    setState(() => shops = res);
+    load();
+  }
+
+  void _toggleDept(String d) => setState(() {
+        if (chosen.contains(d)) {
+          chosen.remove(d);
+          _offDepts.add(d);
+        } else {
+          chosen.add(d);
+          _offDepts.remove(d);
+        }
+      });
+
+  void _allDepts(bool on) => setState(() {
+        if (on) {
+          chosen = {...depts};
+          _offDepts.clear();
+        } else {
+          chosen = {};
+          _offDepts.addAll(depts);
+        }
+      });
+
+  Widget _deptChip(String label, bool on, VoidCallback tap) => Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: tap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+                color: on ? _ink : Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: on ? _ink : _line)),
+            child: Text(label, style: TextStyle(fontSize: 12.5, color: on ? _cream : const Color(0xFF5C4636), fontWeight: FontWeight.w500)),
+          ),
+        ),
+      );
+
+  Widget _headChip(String text, IconData icon, VoidCallback? tap) => InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: tap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+              color: _onMaroon.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(20), border: Border.all(color: _onMaroon.withValues(alpha: 0.35))),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 15, color: _onMaroon),
+            if (text.isNotEmpty) ...[const SizedBox(width: 5), Text(text, style: const TextStyle(color: _onMaroon, fontSize: 12.5))],
+          ]),
+        ),
+      );
+
+  Widget _warnCard({EdgeInsets margin = const EdgeInsets.fromLTRB(12, 10, 12, 0)}) => Container(
+        margin: margin,
+        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+        decoration: BoxDecoration(color: const Color(0xFFFFE9B8), borderRadius: BorderRadius.circular(12)),
+        child: Row(children: [
+          const Icon(Icons.warning_amber_rounded, color: Color(0xFF6B4300), size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Text('${pending.length} request(s) not accepted yet - not included (${pending.map((p) => p.outlet).toSet().join(', ')})',
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF6B4300)))),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF6B4300), visualDensity: VisualDensity.compact),
+              onPressed: acceptPending,
+              child: const Text('Accept all')),
+        ]),
+      );
+
+  /// View or print the production sheets or the picking list.
+  Widget _actionMenu(String label, IconData icon, {required bool cta, required String kind, bool dark = true}) => PopupMenuButton<String>(
+        onSelected: (v) => v == 'view' ? viewIt(kind) : printIt(kind),
+        itemBuilder: (_) => [
+          PopupMenuItem(value: 'view', child: Text(kind == 'picking' ? 'View picking list' : 'View production sheets')),
+          PopupMenuItem(value: 'print', child: Text(kind == 'picking' ? 'Print picking list (one per shop)' : 'Print production sheets')),
+        ],
+        child: Container(
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+              color: cta ? _red : (dark ? Colors.transparent : Colors.white),
+              borderRadius: BorderRadius.circular(12),
+              border: cta || dark ? null : Border.all(color: _line)),
+          child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 18, color: cta || dark ? Colors.white : _ink),
+            const SizedBox(width: 6),
+            Text(label, style: TextStyle(color: cta || dark ? Colors.white : _ink, fontWeight: cta ? FontWeight.w600 : FontWeight.w500)),
+          ]),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final shopNames = {for (final p in data) p.outletId: p.outlet};
-    final shopIds = shopNames.keys.toList()..sort((a, b) => shopNames[a]!.compareTo(shopNames[b]!));
     // department -> product -> by shop
     final tree = <String, Map<int, (Line, Map<int?, double>)>>{};
     for (final p in data) {
@@ -398,302 +696,361 @@ class _ProductionPageState extends State<ProductionPage> {
       }
     }
     final deptKeys = tree.keys.toList()..sort();
-    if (!isWide(context)) return _phone(tree, deptKeys, shopNames);
-    return topAndBody(context, [
-      const Text('Accepted requests, by REQUIRED date. Print one sheet per department for production.',
-          style: TextStyle(color: Brand.muted)),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        SizedBox(width: 160, child: DateField('From', from, (d) => setState(() {
-              from = d;
-              _datesSet = true;
-            }))),
-        SizedBox(width: 160, child: DateField('To', to, (d) => setState(() {
-              to = d;
-              _datesSet = true;
-            }))),
-        _orderField(width: 240),
-        _sentField(width: 250),
-        FilterChip(label: const Text('Include already issued'), selected: inclIssued, onSelected: (v) => setState(() => inclIssued = v)),
-        FilledButton(onPressed: load, child: const Text('Load')),
-        OutlinedButton.icon(onPressed: () => viewIt(), icon: const Icon(Icons.visibility), label: const Text('View')),
-        FilledButton.icon(style: ctaStyle(), onPressed: () => printIt(), icon: const Icon(Icons.print), label: const Text('Print production sheets')),
-        OutlinedButton.icon(onPressed: () => viewIt('picking'), icon: const Icon(Icons.visibility), label: const Text('View picking list')),
-        OutlinedButton.icon(onPressed: () => printIt('picking'), icon: const Icon(Icons.checklist), label: const Text('Print picking list')),
-      ]),
-      const SizedBox(height: 6),
-      ShopChips(s.outlets(), shops, (v) => setState(() => shops = v)),
-      if (_filtered && _all.isNotEmpty) _filterBanner(),
-      if (pending.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Row(children: [
-            Expanded(
-              child: Text('⚠ ${pending.length} sent request(s) not accepted yet - NOT included: ${pending.map((p) => p.outlet).toSet().join(', ')}',
-                  style: const TextStyle(color: Brand.red, fontWeight: FontWeight.bold)),
-            ),
-            FilledButton(onPressed: acceptPending, child: const Text('Accept them all')),
-          ]),
-        ),
-      const SizedBox(height: 6),
-      if (depts.isNotEmpty)
-        Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          const Text('Departments: '),
-          TextButton(
-              onPressed: () => setState(() {
-                    chosen = {...depts};
-                    _offDepts.clear();
-                  }),
-              child: const Text('All')),
-          TextButton(
-              onPressed: () => setState(() {
-                    chosen = {};
-                    _offDepts.addAll(depts);
-                  }),
-              child: const Text('None')),
-          for (final d in deptKeys)
-            FilterChip(
-                label: Text(d),
-                selected: chosen.contains(d),
-                onSelected: (v) => setState(() {
-                      if (v) {
-                        chosen.add(d);
-                        _offDepts.remove(d);
-                      } else {
-                        chosen.remove(d);
-                        _offDepts.add(d);
-                      }
-                    })),
-        ]),
-      const SizedBox(height: 6),
-    ],
-        Panel(
-          padding: EdgeInsets.zero,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SingleChildScrollView(
-              child: DataTable(
-                headingRowColor: const WidgetStatePropertyAll(Color(0xFFF3F5F9)),
-                columns: [
-                  const DataColumn(label: Text('Department / Product')),
-                  const DataColumn(label: Text('UoM')),
-                  for (final sid in shopIds) DataColumn(label: Text(shopNames[sid]!), numeric: true),
-                  const DataColumn(label: Text('TOTAL'), numeric: true),
-                ],
-                rows: [
-                  for (final d in deptKeys.where(chosen.contains)) ...[
-                    DataRow(color: const WidgetStatePropertyAll(Color(0xFFEFF3FA)), cells: [
-                      DataCell(Text(d, style: const TextStyle(fontWeight: FontWeight.bold))),
-                      const DataCell(Text('')),
-                      for (final _ in shopIds) const DataCell(Text('')),
-                      const DataCell(Text('')),
-                    ]),
-                    for (final e in tree[d]!.values)
-                      DataRow(cells: [
-                        DataCell(Text(pname(e.$1.product))),
-                        DataCell(Text(e.$1.uom)),
-                        for (final sid in shopIds) DataCell(Text((e.$2[sid] ?? 0) > 0 ? fmtQty(e.$2[sid]) : '-')),
-                        DataCell(Text(fmtQty(e.$2.values.fold<double>(0.0, (a, b) => a + b)), style: const TextStyle(fontWeight: FontWeight.bold))),
-                      ]),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ),
-    );
+    return isWide(context) ? _wide(tree, deptKeys, shopNames) : _phone(tree, deptKeys, shopNames);
   }
 
-  // ------------------------------------------------------------ phone layout
+  // ------------------------------------------------------------ Windows: side panel + sheet
+  bool _vansOpen = false;
+
+  Widget _wide(Map<String, Map<int, (Line, Map<int?, double>)>> tree, List<String> deptKeys, Map<int?, String> shopNames) {
+    final shopCols = shopNames.keys.where((x) => !_isVan(x)).toList()..sort((a, b) => shopNames[a]!.compareTo(shopNames[b]!));
+    final vanCols = shopNames.keys.where(_isVan).toList()..sort((a, b) => shopNames[a]!.compareTo(shopNames[b]!));
+    final cols = <(String, List<int?>)>[
+      for (final x in shopCols) (_short(shopNames[x]!), [x]),
+      if (vanCols.isNotEmpty && !_vansOpen) ('Vans', vanCols),
+      if (_vansOpen) for (final x in vanCols) (_short(shopNames[x]!), [x]),
+    ];
+    const prodW = 260.0, uomW = 56.0, colW = 66.0, totW = 82.0;
+    Widget sideLabel(String t) => Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 6),
+        child: Text(t, style: TextStyle(color: _onMaroon.withValues(alpha: 0.75), fontSize: 11, letterSpacing: 0.6)));
+    Widget sideCheck(String t, bool v, VoidCallback tap) => InkWell(
+          onTap: tap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              Icon(v ? Icons.check_box : Icons.check_box_outline_blank, size: 18, color: _onMaroon),
+              const SizedBox(width: 8),
+              Expanded(child: Text(t, style: const TextStyle(color: _onMaroon, fontSize: 13), overflow: TextOverflow.ellipsis)),
+            ]),
+          ),
+        );
+    final allShops = s.outlets();
+    final shopIdsAll = [for (final o in allShops) if (!_isVan(o['location_id'] as int)) o['location_id'] as int];
+    final vanIdsAll = [for (final o in allShops) if (_isVan(o['location_id'] as int)) o['location_id'] as int];
+    void toggleGroup(List<int> ids) {
+      setState(() => ids.every(shops.contains) ? shops.removeAll(ids) : shops.addAll(ids));
+      load();
+    }
+
+    final side = Container(
+      width: 230,
+      color: _maroon,
+      child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 12, 16), children: [
+        const Text('Production', style: TextStyle(color: _onMaroon, fontSize: 20, fontWeight: FontWeight.w600)),
+        Text('${_wd[to.weekday - 1]} ${to.day} ${_mo[to.month - 1]}', style: TextStyle(color: _onMaroon.withValues(alpha: 0.8), fontSize: 12)),
+        sideLabel('REQUIRED'),
+        Align(alignment: Alignment.centerLeft, child: _headChip(_range, Icons.calendar_today_outlined, _pickRange)),
+        sideLabel('ORDER NO. / SENT'),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          _headChip(orderNo.text.trim().isEmpty ? 'Any order' : '${rp.orderTokens(orderNo.text).length} order(s)', Icons.receipt_long_outlined, _chooseOrders),
+          _headChip(_sentText.isEmpty ? 'Any time' : _sentText, Icons.schedule, _chooseSent),
+          if (_filtered) _headChip('Clear', Icons.close, _clearFilters),
+        ]),
+        sideLabel('SHOPS'),
+        sideCheck('Shops (${shopIdsAll.length})', shopIdsAll.isNotEmpty && shopIdsAll.every(shops.contains), () => toggleGroup(shopIdsAll)),
+        if (vanIdsAll.isNotEmpty)
+          sideCheck('Van sales (${vanIdsAll.length})', vanIdsAll.every(shops.contains), () => toggleGroup(vanIdsAll)),
+        Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: _onMaroon, padding: EdgeInsets.zero),
+                onPressed: _pickShops,
+                icon: const Icon(Icons.tune, size: 16),
+                label: Text('Choose… ($_shopsText)', style: const TextStyle(fontSize: 12.5)))),
+        sideCheck('Include already issued', inclIssued, () {
+          setState(() => inclIssued = !inclIssued);
+          load();
+        }),
+        if (depts.isNotEmpty) ...[
+          sideLabel('DEPARTMENTS'),
+          sideCheck('All', chosen.length == depts.length, () => _allDepts(chosen.length != depts.length)),
+          for (final d in deptKeys) sideCheck('$d (${tree[d]!.length})', chosen.contains(d), () => _toggleDept(d)),
+        ],
+        const SizedBox(height: 14),
+        FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: _onMaroon, foregroundColor: _maroon),
+            onPressed: load,
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('Load')),
+      ]),
+    );
+
+    Widget cell(String t, double w, {bool right = true, Color? color, FontWeight? weight}) => SizedBox(
+        width: w,
+        child: Text(t,
+            textAlign: right ? TextAlign.center : TextAlign.left,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color ?? _ink, fontWeight: weight, fontFeatures: tabular)));
+    final rows = <Widget>[];
+    for (final d in deptKeys.where(chosen.contains)) {
+      rows.add(Padding(
+        padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
+        child: Row(children: [
+          Icon(_deptIcon(d), size: 16, color: _soft),
+          const SizedBox(width: 6),
+          Text(d.toUpperCase(), style: const TextStyle(color: _soft, fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.5)),
+          const SizedBox(width: 6),
+          Text('· ${tree[d]!.length}', style: const TextStyle(color: _soft, fontSize: 11.5)),
+        ]),
+      ));
+      for (final e in tree[d]!.values) {
+        final tot = e.$2.values.fold<double>(0, (a, b) => a + b);
+        rows.add(Container(
+          margin: const EdgeInsets.only(bottom: 4),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: _line)),
+          clipBehavior: Clip.antiAlias,
+          child: Row(children: [
+            const SizedBox(width: 10),
+            SizedBox(width: prodW - 10, child: Text(pname(e.$1.product), overflow: TextOverflow.ellipsis, style: const TextStyle(color: _ink))),
+            cell(e.$1.uom, uomW, color: _soft),
+            for (final (_, ids) in cols)
+              Builder(builder: (_) {
+                final q = ids.fold<double>(0, (a, x) => a + (e.$2[x] ?? 0));
+                return cell(q > 0 ? fmtQty(q) : '–', colW, color: q > 0 ? _ink : const Color(0xFFCDBBA8));
+              }),
+            Container(
+                width: totW,
+                color: _maroon,
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                child: Text(fmtQty(tot), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontFeatures: tabular))),
+          ]),
+        ));
+      }
+    }
+    final tableW = prodW + uomW + colW * cols.length + totW;
+    final head = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(children: [
+        const SizedBox(width: prodW, child: Padding(padding: EdgeInsets.only(left: 10), child: Text('Product', style: TextStyle(color: _soft, fontSize: 12)))),
+        cell('UoM', uomW, color: _soft),
+        for (final (label, ids) in cols)
+          label == 'Vans' || (_vansOpen && ids.length == 1 && _isVan(ids.first))
+              ? InkWell(
+                  onTap: () => setState(() => _vansOpen = !_vansOpen),
+                  child: SizedBox(
+                      width: colW,
+                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Flexible(child: Text(label, overflow: TextOverflow.ellipsis, style: const TextStyle(color: _maroon, fontSize: 12, fontWeight: FontWeight.w600))),
+                        Icon(_vansOpen ? Icons.chevron_left : Icons.chevron_right, size: 14, color: _maroon),
+                      ])))
+              : Tooltip(message: shopNames[ids.first] ?? '', child: cell(label, colW, color: _soft)),
+        cell('Total', totW, color: _soft),
+      ]),
+    );
+
+    final main = Container(
+      color: _cream,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(
+              child: Text(
+                  data.isEmpty ? 'Accepted requests by required date' : '${tree.values.fold<int>(0, (a, m) => a + m.length)} products · $_shopsText',
+                  style: const TextStyle(color: _soft))),
+          _actionMenu('View', Icons.visibility_outlined, cta: false, kind: 'production', dark: false),
+          const SizedBox(width: 8),
+          _actionMenu('Picking list', Icons.checklist, cta: false, kind: 'picking', dark: false),
+          const SizedBox(width: 8),
+          _actionMenu('Print sheets', Icons.print, cta: true, kind: 'production'),
+        ]),
+        if (pending.isNotEmpty) _warnCard(margin: const EdgeInsets.only(top: 10)),
+        if (_filtered && _all.isNotEmpty) _filterBanner(),
+        const SizedBox(height: 6),
+        Expanded(
+          child: data.isEmpty
+              ? const Center(child: Text('No accepted requests for these dates. Choose the dates on the left and press Load.', style: TextStyle(color: _soft)))
+              : LayoutBuilder(
+                  builder: (c, k) => SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: tableW > k.maxWidth ? tableW : k.maxWidth,
+                      height: k.maxHeight,
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        head,
+                        Expanded(child: ListView(padding: const EdgeInsets.only(bottom: 16), children: rows)),
+                      ]),
+                    ),
+                  ),
+                ),
+        ),
+      ]),
+    );
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [side, Expanded(child: main)]);
+  }
+
+  // ------------------------------------------------------------ phone
   Future<void> _filterSheet() async {
     await showModalBottomSheet(
         context: context,
         showDragHandle: true,
+        isScrollControlled: true,
+        backgroundColor: _cream,
         builder: (c) => StatefulBuilder(
-            builder: (c, set) => Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('Shops', style: TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 6),
-                    ShopChips(s.outlets(), shops, (v) => set(() => shops = v)),
-                    const SizedBox(height: 12),
-                    _orderField(refresh: () => set(() {})),
-                    const SizedBox(height: 10),
-                    _sentField(refresh: () => set(() {})),
-                    SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Include already issued'),
-                        value: inclIssued,
-                        onChanged: (v) => set(() => inclIssued = v)),
-                    Align(
-                        alignment: Alignment.centerRight,
+            builder: (c, set) => SafeArea(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(c).bottom),
+                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('More filters', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: _ink)),
+                      const SizedBox(height: 12),
+                      _orderField(refresh: () => set(() {})),
+                      const SizedBox(height: 10),
+                      _sentField(refresh: () => set(() {})),
+                      SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          activeTrackColor: _maroon,
+                          title: const Text('Include already issued'),
+                          value: inclIssued,
+                          onChanged: (v) => set(() => inclIssued = v)),
+                      SizedBox(
+                        width: double.infinity,
                         child: FilledButton(
+                            style: FilledButton.styleFrom(backgroundColor: _red),
                             onPressed: () {
                               Navigator.pop(c);
                               load();
                             },
-                            child: const Text('Apply'))),
-                  ]),
+                            child: const Text('Apply')),
+                      ),
+                    ]),
+                  ),
                 )));
   }
 
   Widget _phone(Map<String, Map<int, (Line, Map<int?, double>)>> tree, List<String> deptKeys, Map<int?, String> shopNames) {
     final all = chosen.length == depts.length && depts.isNotEmpty;
-    Widget kindMenu(String label, IconData icon, bool cta, void Function(String) go) => PopupMenuButton<String>(
-          onSelected: go,
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'production', child: Text('Production sheets (one per department)')),
-            PopupMenuItem(value: 'picking', child: Text('Picking list (one per shop)')),
-          ],
-          child: IgnorePointer(
-              child: cta
-                  ? FilledButton.icon(style: ctaStyle(), onPressed: () {}, icon: Icon(icon), label: Text(label))
-                  : OutlinedButton.icon(onPressed: () {}, icon: Icon(icon), label: Text(label))),
-        );
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Container(
-        color: Colors.white,
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-        child: Wrap(spacing: 6, runSpacing: 6, children: [
-          DateChip(from, (d) {
-            setState(() {
-              from = d;
-              if (to.isBefore(d)) to = d;
-              _datesSet = true;
-            });
-            load();
-          }, prefix: 'From '),
-          DateChip(to, (d) {
-            setState(() {
-              to = d;
-              _datesSet = true;
-            });
-            load();
-          }, prefix: 'To '),
-          PillChip('${shops.length} shop${shops.length == 1 ? '' : 's'}${inclIssued ? ' · +issued' : ''}', icon: Icons.tune, onTap: _filterSheet),
-          if (orderNo.text.trim().isNotEmpty)
-            PillChip('${rp.orderTokens(orderNo.text).length} order${rp.orderTokens(orderNo.text).length == 1 ? '' : 's'}  ✕',
-                icon: Icons.receipt_long, onTap: () => setState(() {
+    final count = tree.values.fold<int>(0, (a, m) => a + m.length);
+    Widget card((Line, Map<int?, double>) e) {
+      final tot = e.$2.values.fold<double>(0, (a, b) => a + b);
+      final shopsQ = [for (final x in e.$2.keys) if (!_isVan(x) && (e.$2[x] ?? 0) > 0) x]
+        ..sort((a, b) => (e.$2[b] ?? 0).compareTo(e.$2[a] ?? 0));
+      final vans = [for (final x in e.$2.keys) if (_isVan(x) && (e.$2[x] ?? 0) > 0) x];
+      final vanQ = vans.fold<double>(0, (a, x) => a + (e.$2[x] ?? 0));
+      Widget tag(String n, double q) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(color: _tag, borderRadius: BorderRadius.circular(8)),
+            child: Text.rich(TextSpan(children: [
+              TextSpan(text: '$n ', style: const TextStyle(color: Color(0xFF5C4636))),
+              TextSpan(text: fmtQty(q), style: const TextStyle(color: _maroon, fontWeight: FontWeight.w600)),
+            ]), style: const TextStyle(fontSize: 12, fontFeatures: tabular)),
+          );
+      return Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: _line)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(pname(e.$1.product), style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: _ink)),
+              const SizedBox(height: 5),
+              Wrap(spacing: 4, runSpacing: 4, children: [
+                for (final x in shopsQ) tag(_short(shopNames[x] ?? '?'), e.$2[x]!),
+                if (vans.isNotEmpty) tag(vans.length == 1 ? _short(shopNames[vans.first] ?? 'Van') : 'Vans (${vans.length})', vanQ),
+              ]),
+            ]),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            constraints: const BoxConstraints(minWidth: 56),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(color: _maroon, borderRadius: BorderRadius.circular(12)),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(fmtQty(tot), style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700, fontFeatures: tabular)),
+              Text(e.$1.uom, style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 10.5)),
+            ]),
+          ),
+        ]),
+      );
+    }
+
+    return Container(
+      color: _cream,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // maroon header with the filters
+        Container(
+          color: _maroon,
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(
+                  child: Text('${_wd[to.weekday - 1]} ${to.day} ${_mo[to.month - 1]}${data.isEmpty ? '' : ' · $count products to make'}',
+                      style: const TextStyle(color: _onMaroon, fontSize: 13))),
+              IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.refresh, color: _onMaroon), onPressed: load),
+            ]),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              _headChip(_range, Icons.calendar_today_outlined, _pickRange),
+              _headChip(_shopsText, Icons.storefront_outlined, _pickShops),
+              _headChip(inclIssued ? 'More · +issued' : 'More', Icons.tune, _filterSheet),
+              if (orderNo.text.trim().isNotEmpty)
+                _headChip('${rp.orderTokens(orderNo.text).length} order(s)  ✕', Icons.receipt_long_outlined, () => setState(() {
                       orderNo.clear();
                       _applyFilters();
                     })),
-          if (_sentText.isNotEmpty)
-            PillChip('$_sentText  ✕', icon: Icons.schedule, onTap: () => setState(() {
-                  sentFrom = sentTo = null;
-                  _applyFilters();
-                })),
-          PillChip('', icon: Icons.refresh, onTap: load),
-        ]),
-      ),
-      if (_filtered && _all.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: _filterBanner()),
-      if (pending.isNotEmpty)
-        Container(
-          margin: const EdgeInsets.fromLTRB(10, 8, 10, 0),
-          padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
-          decoration: BoxDecoration(color: Brand.yellow, borderRadius: BorderRadius.circular(10)),
-          child: Row(children: [
-            const Icon(Icons.warning_amber_rounded, color: Color(0xFF8A5A00)),
-            const SizedBox(width: 8),
-            Expanded(
-                child: Text('${pending.length} sent request(s) not accepted yet - not included (${pending.map((p) => p.outlet).toSet().join(', ')})',
-                    style: const TextStyle(fontSize: 12.5, color: Color(0xFF6B4500)))),
-            TextButton(onPressed: acceptPending, child: const Text('Accept all')),
-          ]),
-        ),
-      if (depts.isNotEmpty)
-        SizedBox(
-          height: 46,
-          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(10, 6, 10, 4), children: [
-            PillChip('All (${tree.values.fold<int>(0, (a, m) => a + m.length)})',
-                selected: all,
-                onTap: () => setState(() {
-                      if (all) {
-                        chosen = {};
-                        _offDepts.addAll(depts);
-                      } else {
-                        chosen = {...depts};
-                        _offDepts.clear();
-                      }
+              if (_sentText.isNotEmpty)
+                _headChip('$_sentText  ✕', Icons.schedule, () => setState(() {
+                      sentFrom = sentTo = null;
+                      _applyFilters();
                     })),
-            for (final d in deptKeys) ...[
-              const SizedBox(width: 6),
-              PillChip('$d (${tree[d]!.length})',
-                  selected: chosen.contains(d),
-                  onTap: () => setState(() {
-                        if (chosen.contains(d)) {
-                          chosen.remove(d);
-                          _offDepts.add(d);
-                        } else {
-                          chosen.add(d);
-                          _offDepts.remove(d);
-                        }
-                      })),
-            ],
+            ]),
           ]),
         ),
-      const SizedBox(height: 4),
-      Expanded(
-        child: Container(
-          color: Colors.white,
+        if (pending.isNotEmpty) _warnCard(),
+        if (_filtered && _all.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: _filterBanner()),
+        if (depts.isNotEmpty)
+          SizedBox(
+            height: 48,
+            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 10, 12, 2), children: [
+              _deptChip('All · $count', all, () => _allDepts(!all)),
+              for (final d in deptKeys) _deptChip('$d · ${tree[d]!.length}', chosen.contains(d), () => _toggleDept(d)),
+            ]),
+          ),
+        Expanded(
           child: data.isEmpty
-              ? const Center(child: Text('No accepted requests for these dates.', style: TextStyle(color: Brand.muted)))
+              ? const Center(child: Text('No accepted requests for these dates.', style: TextStyle(color: _soft)))
               : RefreshIndicator(
                   onRefresh: load,
                   child: CustomScrollView(physics: const AlwaysScrollableScrollPhysics(), slivers: [
-                  for (final d in deptKeys.where(chosen.contains))
-                    SliverMainAxisGroup(slivers: [
-                    // department header stays on top while its products scroll
-                    PinnedHeaderSliver(child: InkWell(
-                      onTap: () => setState(() => _collapsed.contains(d) ? _collapsed.remove(d) : _collapsed.add(d)),
-                      child: Container(
-                        color: Brand.blueTint,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        child: Row(children: [
-                          Expanded(child: Text(d, style: const TextStyle(fontWeight: FontWeight.w600, color: Brand.blueDark))),
-                          Text('${tree[d]!.length} items', style: const TextStyle(fontSize: 12, color: Brand.muted)),
-                          Icon(_collapsed.contains(d) ? Icons.expand_more : Icons.expand_less, color: Brand.muted),
-                        ]),
-                      ),
-                    )),
-                    if (!_collapsed.contains(d))
-                      SliverList.list(children: [
-                      for (final e in tree[d]!.values)
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
-                          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Brand.border))),
-                          child: Row(children: [
-                            Expanded(
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text.rich(TextSpan(children: [
-                                TextSpan(text: pname(e.$1.product), style: const TextStyle(fontSize: 14)),
-                                TextSpan(text: '  ${e.$1.uom}', style: subStyle),
-                              ])),
-                              const SizedBox(height: 3),
-                              Wrap(spacing: 4, runSpacing: 4, children: [
-                                for (final sid in (e.$2.keys.toList()..sort((a, b) => (shopNames[a] ?? '').compareTo(shopNames[b] ?? ''))))
-                                  if ((e.$2[sid] ?? 0) > 0)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(color: Brand.bg, borderRadius: BorderRadius.circular(6)),
-                                      child: Text('${shopNames[sid] ?? '?'} ${fmtQty(e.$2[sid])}', style: const TextStyle(fontSize: 12.5, color: Brand.muted, fontFeatures: tabular)),
-                                    ),
-                              ]),
-                            ])),
-                            const SizedBox(width: 8),
-                            Text(fmtQty(e.$2.values.fold<double>(0.0, (a, b) => a + b)),
-                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Brand.text, fontFeatures: tabular)),
-                          ]),
-                        ),
+                    for (final d in deptKeys.where(chosen.contains))
+                      SliverMainAxisGroup(slivers: [
+                        PinnedHeaderSliver(
+                            child: InkWell(
+                          onTap: () => setState(() => _collapsed.contains(d) ? _collapsed.remove(d) : _collapsed.add(d)),
+                          child: Container(
+                            color: _cream,
+                            padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
+                            child: Row(children: [
+                              Icon(_deptIcon(d), size: 18, color: _soft),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                  child: Text(d.toUpperCase(),
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _soft, letterSpacing: 0.6))),
+                              Text('${tree[d]!.length}', style: const TextStyle(fontSize: 12, color: _soft)),
+                              Icon(_collapsed.contains(d) ? Icons.expand_more : Icons.expand_less, color: _soft, size: 20),
+                            ]),
+                          ),
+                        )),
+                        if (!_collapsed.contains(d)) SliverList.list(children: [for (final e in tree[d]!.values) card(e)]),
                       ]),
-                    ]),
-                ])),
+                    const SliverToBoxAdapter(child: SizedBox(height: 8)),
+                  ]),
+                ),
         ),
-      ),
-      bottomBar([
-        Expanded(child: kindMenu('View', Icons.visibility_outlined, false, viewIt)),
-        const SizedBox(width: 8),
-        Expanded(flex: 2, child: kindMenu('Print', Icons.print, true, printIt)),
+        // dark action bar
+        SafeArea(
+          top: false,
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(color: _ink, borderRadius: BorderRadius.circular(16)),
+            child: Row(children: [
+              Expanded(child: _actionMenu('View', Icons.visibility_outlined, cta: false, kind: 'production')),
+              Expanded(child: _actionMenu('Picking', Icons.checklist, cta: false, kind: 'picking')),
+              Expanded(flex: 2, child: _actionMenu('Print sheets', Icons.print, cta: true, kind: 'production')),
+            ]),
+          ),
+        ),
       ]),
-    ]);
+    );
   }
 }
