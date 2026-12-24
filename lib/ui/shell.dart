@@ -216,6 +216,100 @@ class _ShellState extends State<Shell> {
     if (n != null) await _openNote(n);
   }
 
+  /// Phone side menu (☰ at top left).
+  Widget _phoneMenu(List<PageDef> pages) {
+    final mode = app.isStore ? 'Central store' : 'Outlet: ${app.service?.outletName(app.myOutlet) ?? ''}';
+    const work = {'Dashboard', 'Request', 'My requests', 'Production', 'Issue', 'Receiving'};
+    Widget item(int i) {
+      final on = i == app.pageIndex;
+      return Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: ListTile(
+          dense: true,
+          selected: on,
+          selectedTileColor: const Color(0xFFE8EEFB),
+          selectedColor: Brand.navy,
+          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.horizontal(right: Radius.circular(22))),
+          leading: Icon(pages[i].icon, size: 21),
+          title: Text(pages[i].title, style: TextStyle(fontSize: 14.5, fontWeight: on ? FontWeight.w600 : FontWeight.w400)),
+          onTap: () {
+            Navigator.pop(context);
+            setState(() => app.go(i));
+          },
+        ),
+      );
+    }
+
+    Widget head(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+        child: Text(t, style: const TextStyle(fontSize: 11.5, color: Brand.muted, letterSpacing: 0.6, fontWeight: FontWeight.w600)));
+    final login = str(app.cfg['login']);
+    final initials = login.isEmpty ? '?' : login.substring(0, login.length < 2 ? login.length : 2).toUpperCase();
+    return Drawer(
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.horizontal(right: Radius.circular(18))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          color: Brand.navy,
+          padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 16, 16, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              CircleAvatar(radius: 22, backgroundColor: Colors.white, child: Text(initials, style: const TextStyle(color: Brand.navy, fontWeight: FontWeight.w700))),
+              const SizedBox(width: 12),
+              Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(login, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                Text('$mode · ${str(app.cfg['db'])}', overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFFC9D3EE), fontSize: 12)),
+              ])),
+            ]),
+            const SizedBox(height: 8),
+            Text('Inventory v$appVersion · Odoo 18', style: const TextStyle(color: Color(0xFFA9B6DA), fontSize: 11.5)),
+          ]),
+        ),
+        Expanded(
+          child: ListView(padding: const EdgeInsets.only(bottom: 8), children: [
+            head('WORK'),
+            for (var i = 0; i < pages.length; i++) if (work.contains(pages[i].title)) item(i),
+            head('REPORTS AND STOCK'),
+            for (var i = 0; i < pages.length; i++) if (!work.contains(pages[i].title)) item(i),
+          ]),
+        ),
+        const Divider(height: 1),
+        SafeArea(
+          top: false,
+          child: Column(children: [
+            ListTile(
+                dense: true,
+                leading: const Icon(Icons.settings_outlined),
+                title: const Text('Settings', style: TextStyle(fontSize: 14.5)),
+                onTap: () {
+                  Navigator.pop(context);
+                  _openSettings();
+                }),
+            ListTile(
+                dense: true,
+                leading: const Icon(Icons.info_outline),
+                title: const Text('About', style: TextStyle(fontSize: 14.5)),
+                onTap: () {
+                  Navigator.pop(context);
+                  _about();
+                }),
+            ListTile(
+                dense: true,
+                iconColor: const Color(0xFFB3261E),
+                textColor: const Color(0xFFB3261E),
+                leading: const Icon(Icons.logout),
+                title: const Text('Sign out', style: TextStyle(fontSize: 14.5)),
+                onTap: () {
+                  Navigator.pop(context);
+                  _signOut();
+                }),
+          ]),
+        ),
+      ]),
+    );
+  }
+
   List<PageDef> _pages() {
     final store = app.isStore;
     GlobalKey k(String n) => _keys.putIfAbsent(n, () => GlobalKey());
@@ -418,7 +512,6 @@ class _ShellState extends State<Shell> {
       if (!tabIdx.contains(i)) tabIdx.add(i);
     }
     final bottom = [for (final i in tabIdx) pages[i]];
-    final moreIdx = [for (var i = 0; i < pages.length; i++) if (!tabIdx.contains(i)) i];
     final sel = tabIdx.indexOf(app.pageIndex);
     return Scaffold(
       appBar: AppBar(
@@ -433,25 +526,10 @@ class _ShellState extends State<Shell> {
           const SizedBox(width: 10),
           Flexible(child: Text(current.title, overflow: TextOverflow.ellipsis)),
         ]),
-        actions: [
-          _bell(),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
-            onSelected: (v) {
-              if (v == 'settings') _openSettings();
-              if (v == 'about') _about();
-              if (v == 'signout') _signOut();
-              if (v.startsWith('page:')) setState(() => app.go(int.parse(v.substring(5))));
-            },
-            itemBuilder: (_) => [
-              for (final i in moreIdx) PopupMenuItem(value: 'page:$i', child: Text(pages[i].title)),
-              const PopupMenuItem(value: 'settings', child: Text('Settings')),
-              const PopupMenuItem(value: 'about', child: Text('About')),
-              const PopupMenuItem(value: 'signout', child: Text('Sign out')),
-            ],
-          ),
-        ],
+        actions: [_bell(), const SizedBox(width: 4)],
       ),
+      // ☰ full menu: every page this user can open, then Settings / About / Sign out
+      drawer: _phoneMenu(pages),
       // redesigned phone pages use the full width
       body: Padding(
           padding: const {'Request', 'Production', 'Issue'}.contains(current.title) ? EdgeInsets.zero : const EdgeInsets.all(8), child: body),
